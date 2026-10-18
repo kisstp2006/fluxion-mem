@@ -102,25 +102,33 @@ static class Program
     static WeakReference AbandonBlock(Allocator allocator) { var block = allocator.Allocate(123); return new WeakReference(block); }
     [MethodImpl(MethodImplOptions.NoInlining)]
     static void AbandonChild(Allocator allocator) { var child = new Arena(128, allocator); using var block = child.Allocator.Allocate(32); block.Write(123); }
-    static void TestFinalization()
+    // A finalizer runs on its own thread natively; in a browser there is
+    // none, and finalizers run when control goes back to the page's event
+    // loop - so each round awaits a timer as well as the collector.
+    static async Task Collect()
+    {
+        GC.Collect(); GC.WaitForPendingFinalizers(); GC.Collect();
+        await Task.Delay(1);
+    }
+    static async Task TestFinalization()
     {
         using var tracker = new Tracking<Category>();
         var weak = AbandonBlock(tracker.Allocator(Category.Temporary));
-        for (int i = 0; i < 5 && (!tracker.Stats(Category.Temporary).IsEmpty || weak.IsAlive); i++) { GC.Collect(); GC.WaitForPendingFinalizers(); GC.Collect(); }
+        for (int i = 0; i < 5 && (!tracker.Stats(Category.Temporary).IsEmpty || weak.IsAlive); i++) await Collect();
         Require(!weak.IsAlive && tracker.Stats(Category.Temporary).IsEmpty);
         using var list = new FreeList(65536);
         using var nested = new Tracking<Category>(list.Allocator);
         for (int i = 0; i < 100; i++) AbandonChild(nested.Allocator(Category.Level));
-        for (int i = 0; i < 5 && !nested.Totals.IsEmpty; i++) { GC.Collect(); GC.WaitForPendingFinalizers(); }
+        for (int i = 0; i < 5 && !nested.Totals.IsEmpty; i++) await Collect();
         Require(nested.Totals.IsEmpty && list.Verify() && list.Used == 0);
     }
-    public static void Main()
+    public static async Task Main()
     {
         Require(Unsafe.SizeOf<Info>() == 12 * IntPtr.Size && Unsafe.SizeOf<Counters>() == 7 * IntPtr.Size);
         Require(Memory.AbiVersion == 1 && Memory.Forward(17, 16) == 32 && Memory.Backward(31, 16) == 16 && Memory.Padding(17, 16) == 15);
         Require(Memory.Size(Memory.Mib(324) + Memory.Kib(400)) == "324.4 MiB");
         Throws<ArgumentOutOfRangeException>(() => Memory.Forward(nuint.MaxValue, 16));
-        TestArena(); TestStack(); TestFreeList(); TestPool(); TestTracking(); TestFinalization();
+        TestArena(); TestStack(); TestFreeList(); TestPool(); TestTracking(); await TestFinalization();
         Console.WriteLine($"C# Mem: {checks} assertions, allocator stress, SafeHandle lifetimes and finalization passed");
     }
 }
