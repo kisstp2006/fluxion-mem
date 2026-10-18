@@ -52,3 +52,7 @@ vgcore.*
 ._*
 Thumbs.db
 desktop.ini
+
+managed/**/bin/
+managed/**/obj/
+**/__pycache__/

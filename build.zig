@@ -1,56 +1,160 @@
 // SPDX-License-Identifier: BSL-1.0
 
 const std = @import("std");
+const Platform = @import("tools/platform.zig").Platform;
 
 pub fn build(b: *std.Build) void {
-    const target = b.standardTargetOptions(.{});
+    const target = Platform.target(b);
+    const platform = Platform.init(b, target);
     const optimize = b.standardOptimizeOption(.{});
 
     // The importable module. Consumers do:
     //   const mem = @import("fluxion_mem");
     const mod = b.addModule("fluxion_mem", .{
-        .root_source_file = b.path("src/root.zig"),
+        .root_source_file = b.path("native/zig/root.zig"),
         .target = target,
         .optimize = optimize,
+        .link_libc = true,
     });
 
+    mod.addIncludePath(b.path("include"));
+    mod.addCSourceFile(.{ .file = b.path("native/fluxion_mem.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror", b.fmt("-DFXMEM_POISON={d}", .{@intFromBool(optimize == .Debug or optimize == .ReleaseSafe)}) } });
+
+    const api_tests = b.createModule(.{ .root_source_file = b.path("tests/zig_api.zig"), .target = target, .optimize = optimize, .imports = &.{.{ .name = "fluxion_mem", .module = mod }} });
     // zig build test
     const tests = b.addTest(.{
         .name = "fluxion-mem-tests",
-        .root_module = mod,
+        .root_module = api_tests,
     });
+    platform.apply(b, tests, false);
     const run_tests = b.addRunArtifact(tests);
+    const zig_bins = b.step("test-zig-bin", "Compile Zig API tests without running");
+    zig_bins.dependOn(&b.addInstallArtifact(tests, .{ .dest_dir = .{ .override = .{ .custom = "test" } } }).step);
     const test_step = b.step("test", "Run the library test suite");
     test_step.dependOn(&run_tests.step);
 
-    // zig build example
-    const example_mod = b.createModule(.{
-        .root_source_file = b.path("examples/demo.zig"),
-        .target = target,
-        .optimize = optimize,
-        .imports = &.{.{ .name = "fluxion_mem", .module = mod }},
-    });
-    const example = b.addExecutable(.{
-        .name = "fluxion-mem-demo",
-        .root_module = example_mod,
-    });
-    b.installArtifact(example);
+    const compatibility = b.createModule(.{ .root_source_file = b.path("tests/zig_compat.zig"), .target = target, .optimize = optimize, .imports = &.{.{ .name = "fluxion_mem", .module = mod }} });
+    const compat_tests = b.addTest(.{ .name = "mem-compat-tests", .root_module = compatibility });
+    platform.apply(b, compat_tests, false);
+    zig_bins.dependOn(&b.addInstallArtifact(compat_tests, .{ .dest_dir = .{ .override = .{ .custom = "test" } } }).step);
+    test_step.dependOn(&b.addRunArtifact(compat_tests).step);
+    addNative(b, target, optimize, test_step, platform);
+}
+fn module(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, shared: bool) *std.Build.Module {
+    const m = b.createModule(.{ .target = target, .optimize = optimize, .link_libc = true, .pic = true });
+    m.addIncludePath(b.path("include"));
+    m.addCSourceFile(.{ .file = b.path("native/fluxion_mem.c"), .flags = if (shared) &.{ "-std=c11", "-Wall", "-Wextra", "-Werror", b.fmt("-DFXMEM_POISON={d}", .{@intFromBool(optimize == .Debug or optimize == .ReleaseSafe)}), "-DFXMEM_SHARED", "-DFXMEM_BUILD" } else &.{ "-std=c11", "-Wall", "-Wextra", "-Werror", b.fmt("-DFXMEM_POISON={d}", .{@intFromBool(optimize == .Debug or optimize == .ReleaseSafe)}) } });
 
-    const run_example = b.addRunArtifact(example);
-    run_example.step.dependOn(b.getInstallStep());
-    const example_step = b.step("example", "Build and run the demo program");
-    example_step.dependOn(&run_example.step);
+    return m;
+}
+fn addNative(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, all: *std.Build.Step, platform: Platform) void {
+    const wasm = target.result.cpu.arch.isWasm();
+    const static = b.addLibrary(.{ .name = "fluxion_mem_static", .linkage = .static, .root_module = module(b, target, optimize, false) });
+    platform.apply(b, static, false);
+    const binary = if (wasm) b.addExecutable(.{ .name = "fluxion_mem", .root_module = module(b, target, optimize, false) }) else b.addLibrary(.{ .name = "fluxion_mem", .linkage = .dynamic, .root_module = module(b, target, optimize, true) });
+    if (wasm) {
+        binary.entry = .disabled;
+        binary.rdynamic = false;
+        binary.export_memory = true;
+        var symbols: std.ArrayList([]const u8) = .empty;
+        var declarations = std.mem.splitScalar(u8, @embedFile("include/fluxion_mem.h"), ';');
+        while (declarations.next()) |declaration| {
+            const api = std.mem.lastIndexOf(u8, declaration, "FXMEM_API ") orelse continue;
+            const signature = declaration[api + "FXMEM_API ".len ..];
+            const end = std.mem.indexOfScalar(u8, signature, '(') orelse continue;
+            var start = end;
+            while (start > 0 and (std.ascii.isAlphanumeric(signature[start - 1]) or signature[start - 1] == '_')) start -= 1;
+            if (std.mem.startsWith(u8, signature[start..end], "fxmem_")) symbols.append(b.allocator, signature[start..end]) catch @panic("out of memory");
+        }
+        symbols.appendSlice(b.allocator, &.{ "fxmem_web_alloc", "fxmem_web_free" }) catch @panic("out of memory");
+        binary.root_module.export_symbol_names = symbols.toOwnedSlice(b.allocator) catch @panic("out of memory");
+        binary.root_module.addCSourceFile(.{ .file = b.path("native/web.c"), .flags = &.{"-std=c11"} });
+    }
+    platform.apply(b, binary, false);
+    binary.installHeader(b.path("include/fluxion_mem.h"), "fluxion_mem.h");
+    binary.installHeader(b.path("include/fluxion_mem_layout.h"), "fluxion_mem_layout.h");
+    binary.installHeader(b.path("include/fluxion_mem.hpp"), "fluxion_mem.hpp");
+    const install = b.addInstallArtifact(binary, .{});
+    const install_static = b.addInstallArtifact(static, .{});
+    const native = b.step("native", "Build native libraries or a WebAssembly module and static archive");
+    native.dependOn(&install.step);
+    native.dependOn(&install_static.step);
+    @import("tools/platform.zig").installRuntime(b, binary, native);
+    b.getInstallStep().dependOn(&install.step);
+    b.getInstallStep().dependOn(&install_static.step);
+    if (wasm) {
+        const js = b.addInstallFile(b.path("web/fluxion_mem.mjs"), "web/fluxion_mem.mjs");
+        native.dependOn(&js.step);
+        b.getInstallStep().dependOn(&js.step);
+    }
+    const tests = b.step("test-native", "Run C and C++ integration tests");
+    all.dependOn(tests);
+    const bins = b.step("test-native-bin", "Compile native tests without running");
+    for ([_][]const u8{ "native_c.c", "native_cpp.cpp" }, 0..) |file, i| {
+        if (wasm and i == 1) continue;
+        const m = b.createModule(.{ .target = target, .optimize = optimize, .link_libc = true, .link_libcpp = i == 1 });
+        m.addIncludePath(b.path("include"));
+        m.addCSourceFile(.{ .file = b.path(b.fmt("tests/{s}", .{file})), .flags = if (i == 0) &.{ "-std=c11", "-Wall", "-Wextra", "-Werror", b.fmt("-DFXMEM_POISON={d}", .{@intFromBool(optimize == .Debug or optimize == .ReleaseSafe)}) } else &.{ "-std=c++20", "-Wall", "-Wextra", "-Werror", b.fmt("-DFXMEM_POISON={d}", .{@intFromBool(optimize == .Debug or optimize == .ReleaseSafe)}) } });
+        m.linkLibrary(static);
 
-    // zig build docs -> zig-out/docs
-    const docs_lib = b.addLibrary(.{
-        .name = "fluxion-mem",
-        .root_module = mod,
-    });
-    const install_docs = b.addInstallDirectory(.{
-        .source_dir = docs_lib.getEmittedDocs(),
-        .install_dir = .prefix,
-        .install_subdir = "docs",
-    });
-    const docs_step = b.step("docs", "Generate API documentation into zig-out/docs");
-    docs_step.dependOn(&install_docs.step);
+        const exe = b.addExecutable(.{ .name = if (i == 0) "mem-c-tests" else "mem-cpp-tests", .root_module = m });
+        platform.apply(b, exe, i == 1);
+        const run = b.addRunArtifact(exe);
+        run.setCwd(b.path(""));
+        tests.dependOn(&run.step);
+        bins.dependOn(&b.addInstallArtifact(exe, .{ .dest_dir = .{ .override = .{ .custom = "test" } } }).step);
+    }
+    const dotnet = b.option([]const u8, "dotnet", "Path to .NET SDK") orelse "dotnet";
+    const python = b.option([]const u8, "python", "Python executable for browser compiler discovery") orelse "python3";
+    const emcc = b.option([]const u8, "emcc", "Emscripten compiler (defaults to PATH or the .NET wasm-tools workload)");
+    const browser = b.addSystemCommand(&.{python});
+    browser.addFileArg(b.path("tools/build_browser.py"));
+    browser.addArgs(&.{ "--dotnet", dotnet });
+    if (emcc) |path| browser.addArgs(&.{ "--emcc", path });
+    browser.addArg("--source");
+    browser.addFileArg(b.path("native/fluxion_mem.c"));
+    browser.addArg("--include");
+    browser.addDirectoryArg(b.path("include"));
+    browser.addArg("--output");
+    browser.addFileInput(b.path("include/fluxion_mem.h"));
+    browser.addFileInput(b.path("include/fluxion_mem_layout.h"));
+    const browser_object = browser.addOutputFileArg("fluxion_mem.o");
+    b.step("browser-native", "Build the C object for .NET browser-wasm with Emscripten, driven by Zig").dependOn(&b.addInstallFile(browser_object, "browser-wasm/fluxion_mem.o").step);
+    const cpp = b.addSystemCommand(&.{python});
+    cpp.addFileArg(b.path("tools/build_browser.py"));
+    cpp.addArgs(&.{ "--dotnet", dotnet });
+    if (emcc) |path| cpp.addArgs(&.{ "--emcc", path });
+    cpp.addArg("--source");
+    cpp.addFileArg(b.path("native/fluxion_mem.c"));
+    cpp.addArg("--include");
+    cpp.addDirectoryArg(b.path("include"));
+    cpp.addArg("--cpp-test");
+    cpp.addFileArg(b.path("tests/native_cpp.cpp"));
+    cpp.addArg("--output");
+    cpp.addFileInput(b.path("include/fluxion_mem.h"));
+    cpp.addFileInput(b.path("include/fluxion_mem_layout.h"));
+    cpp.addFileInput(b.path("include/fluxion_mem.hpp"));
+    const cpp_js = cpp.addOutputFileArg("mem-cpp-web.mjs");
+    const node = b.option([]const u8, "node", "Node executable for WebAssembly tests") orelse "node";
+    const cpp_run = b.addSystemCommand(&.{node});
+    cpp_run.addFileArg(b.path("tests/run_cpp_web.mjs"));
+    cpp_run.addFileArg(cpp_js);
+    b.step("test-browser-cpp", "Run C++ WebAssembly tests in Node").dependOn(&cpp_run.step);
+    const web_test = b.step("test-web", "Run the standalone browser-compatible WebAssembly API tests");
+    if (wasm) {
+        const run = b.addSystemCommand(&.{node});
+        run.addFileArg(b.path("tests/web.mjs"));
+        run.addFileArg(binary.getEmittedBin());
+        web_test.dependOn(&run.step);
+    } else web_test.dependOn(&b.addFail("test-web requires -Dtarget=wasm32-wasi").step);
+
+    const web_bins = b.step("test-browser-bin", "Build C++ tests for a browser or Node WebAssembly runtime");
+    web_bins.dependOn(&b.addInstallFile(cpp_js, "test/mem-cpp-web.mjs").step);
+    web_bins.dependOn(&b.addInstallFile(cpp_js.dirname().path(b, "mem-cpp-web.wasm"), "test/mem-cpp-web.wasm").step);
+    const managed = b.addSystemCommand(&.{ dotnet, "run", "--project" });
+    managed.addFileArg(b.path("managed/Fluxion.Mem.Tests/Fluxion.Mem.Tests.csproj"));
+    managed.addArgs(&.{ "--configuration", "Release" });
+    managed.addArg(b.fmt("--property:FluxionMemNativeDir={s}", .{b.getInstallPath(if (target.result.os.tag == .windows) .bin else .lib, "")}));
+    managed.step.dependOn(&install.step);
+    b.step("test-managed", "Run C# integration tests (.NET 10)").dependOn(&managed.step);
 }

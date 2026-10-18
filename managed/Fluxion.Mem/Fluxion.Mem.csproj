@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <PackageId>Fluxion.Mem</PackageId>
+    <Version>0.1.0</Version>
+    <Description>C# API for the Fluxion Mem C implementation, built with Zig.</Description>
+    <FluxionMemRuntimeDir Condition="'$(FluxionMemRuntimeDir)' == ''">$(MSBuildThisFileDirectory)../../zig-out/runtimes</FluxionMemRuntimeDir>
+    <FluxionMemBrowserObject Condition="'$(FluxionMemBrowserObject)' == ''">$(MSBuildThisFileDirectory)../../zig-out/browser-wasm/fluxion_mem.o</FluxionMemBrowserObject>
+    <FluxionMemNativeDir Condition="'$(FluxionMemNativeDir)' == '' and '$(RuntimeIdentifier)' != '' and Exists('$(FluxionMemRuntimeDir)/$(RuntimeIdentifier)/native')">$(FluxionMemRuntimeDir)/$(RuntimeIdentifier)/native</FluxionMemNativeDir>
+    <FluxionMemNativeDir Condition="'$(FluxionMemNativeDir)' == '' and '$(OS)' == 'Windows_NT'">$(MSBuildThisFileDirectory)../../zig-out/bin</FluxionMemNativeDir>
+    <FluxionMemNativeDir Condition="'$(FluxionMemNativeDir)' == ''">$(MSBuildThisFileDirectory)../../zig-out/lib</FluxionMemNativeDir>
+  </PropertyGroup>
+  <ItemGroup>
+    <None Condition="'$(RuntimeIdentifier)' != 'browser-wasm' and '$(TargetPlatformIdentifier)' != 'android'" Include="$(FluxionMemNativeDir)/*fluxion_mem.so;$(FluxionMemNativeDir)/*fluxion_mem.dylib;$(FluxionMemNativeDir)/*fluxion_mem.dll"
+          Link="%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <None Update="buildTransitive/Fluxion.Mem.targets" Pack="true" PackagePath="buildTransitive/Fluxion.Mem.targets" />
+    <None Include="$(FluxionMemRuntimeDir)/**/*" Pack="true" PackagePath="runtimes/%(RecursiveDir)%(Filename)%(Extension)" />
+    <None Include="$(FluxionMemBrowserObject)" Pack="true" PackagePath="runtimes/browser-wasm/native/fluxion_mem.o" Condition="Exists('$(FluxionMemBrowserObject)')" />
+  </ItemGroup>
+</Project>

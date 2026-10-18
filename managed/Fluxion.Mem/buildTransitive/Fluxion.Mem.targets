@@ -1,0 +1,17 @@
+<Project>
+  <PropertyGroup>
+    <FluxionMemRuntimeDir Condition="'$(FluxionMemRuntimeDir)' == '' and Exists('$(MSBuildThisFileDirectory)../runtimes')">$(MSBuildThisFileDirectory)../runtimes</FluxionMemRuntimeDir>
+    <FluxionMemRuntimeDir Condition="'$(FluxionMemRuntimeDir)' == ''">$(MSBuildThisFileDirectory)../../../zig-out/runtimes</FluxionMemRuntimeDir>
+    <FluxionMemBrowserObject Condition="'$(FluxionMemBrowserObject)' == '' and Exists('$(FluxionMemRuntimeDir)/browser-wasm/native/fluxion_mem.o')">$(FluxionMemRuntimeDir)/browser-wasm/native/fluxion_mem.o</FluxionMemBrowserObject>
+    <FluxionMemBrowserObject Condition="'$(FluxionMemBrowserObject)' == ''">$(MSBuildThisFileDirectory)../../../zig-out/browser-wasm/fluxion_mem.o</FluxionMemBrowserObject>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(RuntimeIdentifier)' == 'browser-wasm'">
+    <NativeFileReference Include="$(FluxionMemBrowserObject)" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(TargetPlatformIdentifier)' == 'android'">
+    <AndroidNativeLibrary Include="$(FluxionMemRuntimeDir)/android-arm64/native/libfluxion_mem.so" Abi="arm64-v8a" Condition="Exists('$(FluxionMemRuntimeDir)/android-arm64/native/libfluxion_mem.so')" />
+    <AndroidNativeLibrary Include="$(FluxionMemRuntimeDir)/android-arm/native/libfluxion_mem.so" Abi="armeabi-v7a" Condition="Exists('$(FluxionMemRuntimeDir)/android-arm/native/libfluxion_mem.so')" />
+    <AndroidNativeLibrary Include="$(FluxionMemRuntimeDir)/android-x64/native/libfluxion_mem.so" Abi="x86_64" Condition="Exists('$(FluxionMemRuntimeDir)/android-x64/native/libfluxion_mem.so')" />
+    <AndroidNativeLibrary Include="$(FluxionMemRuntimeDir)/android-x86/native/libfluxion_mem.so" Abi="x86" Condition="Exists('$(FluxionMemRuntimeDir)/android-x86/native/libfluxion_mem.so')" />
+  </ItemGroup>
+</Project>

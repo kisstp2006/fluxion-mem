@@ -1,105 +1,27 @@
 // SPDX-License-Identifier: BSL-1.0
-
-//! Fluxion Mem - allocators that know something about their memory that a
-//! general-purpose one cannot.
-//!
-//! Six pieces that fit together:
-//!
-//!   `layout`     alignment arithmetic, and a size a person can read
-//!   `Arena`      hand out from one end, give it all back at once
-//!   `Stack`      one buffer, handed out from both ends
-//!   `Pool`       a fixed number of slots, all one type
-//!   `FreeList`   any size, freed in any order, joined back together
-//!   `Tracking`   what another allocator did, per category
-//!
-//! `std.heap` already has a general-purpose allocator, and it is a good one.
-//! Nothing here replaces it. What these do is exploit something known about
-//! the memory that `malloc` cannot be told:
-//!
-//! | If you know | then | costs |
-//! | --- | --- | --- |
-//! | it all dies at the end of the frame | `Arena` | an add |
-//! | there are two lifetimes, not many | `Stack` | an add |
-//! | everything is the same type | `Pool` | a pointer swap |
-//! | it is a fixed budget, freed in any order | `FreeList` | a short search |
-//! | you want to know where it went | `Tracking` | a few counters |
-//!
-//! **Nothing here grows.** Every allocator takes a buffer once and returns
-//! `error.OutOfMemory` when it is full, rather than quietly asking the
-//! operating system for more. That is the point: an allocator that grows
-//! silently is a frame spike you find out about from a player. Every one of
-//! them keeps a `high_water` mark instead, which is the number to size the
-//! buffer by - measure it once, set it, and the run never allocates again.
-//!
-//! **They compose.** All six take an `Allocator` or hand one out, so a frame
-//! arena inside a tracked category inside a debug allocator is three lines
-//! and no glue:
-//!
-//! ```zig
-//! var debug: std.heap.DebugAllocator(.{}) = .init;
-//! var tracker: Tracking(Category) = .init(debug.allocator());
-//! var frame: Arena = try .initAlloc(tracker.allocator(.frame), 4 << 20);
-//! ```
-//!
-//! **One thread at a time.** None of these lock. An allocator shared between
-//! threads needs a lock around it, and the usual answer in an engine is not to
-//! share one - give each worker its own arena, which is cheaper than any lock
-//! and is why per-thread scratch is the pattern it is.
-
 const std = @import("std");
 const testing = std.testing;
-
-pub const layout = @import("layout.zig");
-
-/// Hand out from one end, give it all back at once. See `Arena`.
-pub const Arena = @import("Arena.zig");
-
-/// One buffer, handed out from both ends. See `Stack`.
-pub const Stack = @import("Stack.zig");
-
-/// Any size, freed in any order, coalesced. See `FreeList`.
-pub const FreeList = @import("FreeList.zig");
-
-const pool_module = @import("Pool.zig");
-const tracking_module = @import("Tracking.zig");
-
-/// A fixed number of slots of one type. See `Pool`.
-pub const Pool = pool_module.Pool;
-
-/// What another allocator did, per category. See `Tracking`.
-pub const Tracking = tracking_module.Tracking;
-
-/// What `Tracking` counts, for a caller that wants to read the numbers rather
-/// than print them.
-pub const Counters = tracking_module.Counters;
-
-// -------------------------------------------------------------------------
-// Shorthands
-// -------------------------------------------------------------------------
-
-/// A number of bytes, printed the way a person reads one: `{f}` with
-/// `mem.size(n)` in it gives `324.4 MiB`.
-pub const size = layout.size;
-
-/// The alignment type the `Allocator` interface speaks in.
-pub const Alignment = layout.Alignment;
-
-/// Kibibytes, mebibytes and gibibytes, for sizing a buffer at a call site
-/// without counting zeroes.
-pub inline fn kib(n: usize) usize {
-    return n << 10;
-}
-
-pub inline fn mib(n: usize) usize {
-    return n << 20;
-}
-
-pub inline fn gib(n: usize) usize {
-    return n << 30;
-}
-
-// -------------------------------------------------------------------------
-// Tests
+const mem = @import("fluxion_mem");
+const Allocator = std.mem.Allocator;
+const Arena = mem.Arena;
+const Stack = mem.Stack;
+const Pool = mem.Pool;
+const FreeList = mem.FreeList;
+const Tracking = mem.Tracking;
+const Counters = mem.Counters;
+const Alignment = mem.Alignment;
+const pool_module = struct {
+    const Pool = mem.Pool;
+};
+const tracking_module = struct {
+    const Tracking = mem.Tracking;
+    const Counters = mem.Counters;
+};
+const kib = mem.kib;
+const mib = mem.mib;
+const gib = mem.gib;
+const size = mem.size;
+const layout = mem.layout;
 // -------------------------------------------------------------------------
 
 test {
@@ -107,9 +29,8 @@ test {
     _ = layout;
     _ = Arena;
     _ = Stack;
-    _ = pool_module;
+
     _ = FreeList;
-    _ = tracking_module;
 }
 
 test "the pieces compose" {

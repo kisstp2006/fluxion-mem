@@ -1,0 +1,1064 @@
+// SPDX-License-Identifier: BSL-1.0
+#include "fluxion_mem.h"
+#include "fluxion_mem_layout.h"
+#include <stdlib.h>
+#include <string.h>
+#include <stdio.h>
+#include <stdarg.h>
+#include <limits.h>
+#ifndef FXMEM_POISON
+#define FXMEM_POISON 0
+#endif
+#define GRAN _Alignof(fxmem_node)
+#define MIN_BLOCK sizeof(fxmem_node)
+static void poison(void *p, size_t n, int byte) {
+    if (FXMEM_POISON && n)
+        memset(p, byte, n);
+}
+static size_t maximum(size_t a, size_t b) { return a > b ? a : b; }
+static int add(size_t a, size_t b, size_t *out) {
+    if (b > SIZE_MAX - a)
+        return 0;
+    *out = a + b;
+    return 1;
+}
+static int multiply(size_t a, size_t b, size_t *out) {
+    if (a && b > SIZE_MAX / a)
+        return 0;
+    *out = a * b;
+    return 1;
+}
+uint32_t fxmem_abi_version(void) { return FXMEM_ABI_VERSION; }
+int32_t fxmem_poison_enabled(void) { return FXMEM_POISON != 0; }
+int32_t fxmem_valid_alignment(size_t a) { return fm_valid_alignment(a); }
+int32_t fxmem_forward(size_t *out, size_t value, size_t a) { return fm_forward(out, value, a); }
+size_t fxmem_backward(size_t value, size_t a) { return fm_backward(value, a); }
+int32_t fxmem_is_aligned(size_t value, size_t a) { return fm_is_aligned(value, a); }
+int32_t fxmem_padding(size_t *out, size_t value, size_t a) { return fm_padding(out, value, a); }
+size_t fxmem_stricter(size_t a, size_t b) {
+    return fxmem_valid_alignment(a) && fxmem_valid_alignment(b) ? maximum(a, b) : 0;
+}
+int32_t fxmem_owns(const void *p, size_t n, const void *q) {
+    uintptr_t a = (uintptr_t)p, b = (uintptr_t)q;
+    return b >= a && b - a < n;
+}
+int32_t fxmem_owns_slice(const void *p, size_t n, const void *q, size_t size) {
+    uintptr_t a = (uintptr_t)p, b = (uintptr_t)q;
+    return b >= a && b - a <= n && size <= n - (b - a);
+}
+size_t fxmem_format_size(char *out, size_t cap, size_t n) {
+    const char *units[] = {"B", "KiB", "MiB", "GiB", "TiB"};
+    double value = (double)n;
+    size_t u = 0;
+    int count;
+    while (value >= 1024 && u < 4) {
+        value /= 1024;
+        u++;
+    }
+    if (n < 1024)
+        count = snprintf(out, cap, "%zu B", n);
+    else
+        count = snprintf(out, cap, "%.1f %s", value, units[u]);
+    return count < 0 ? 0 : (size_t)count;
+}
+void fxmem_arena_init(fxmem_arena *out, void *p, size_t n) { *out = (fxmem_arena){p, n, 0, 0}; }
+void *fxmem_arena_alloc(fxmem_arena *s, size_t n, size_t a) {
+    size_t skip;
+    if (!s || !s->buffer || s->used > s->capacity ||
+        !fxmem_padding(&skip, (uintptr_t)s->buffer + s->used, a) || skip > s->capacity - s->used ||
+        n > s->capacity - s->used - skip)
+        return NULL;
+    size_t start = s->used + skip;
+    s->used = start + n;
+    s->high_water = maximum(s->high_water, s->used);
+    return s->buffer + start;
+}
+int32_t fxmem_arena_is_last(const fxmem_arena *s, const void *p, size_t n) {
+    return fxmem_owns_slice(s->buffer, s->used, p, n) &&
+           (uintptr_t)p - (uintptr_t)s->buffer == s->used - n;
+}
+int32_t fxmem_arena_resize(fxmem_arena *s, void *p, size_t old, size_t n) {
+    if (!fxmem_owns_slice(s->buffer, s->used, p, old))
+        return 0;
+    if (!fxmem_arena_is_last(s, p, old))
+        return n <= old;
+    size_t offset = (uintptr_t)p - (uintptr_t)s->buffer;
+    if (n > s->capacity - offset)
+        return 0;
+    s->used = offset + n;
+    s->high_water = maximum(s->high_water, s->used);
+    return 1;
+}
+int32_t fxmem_arena_free(fxmem_arena *s, void *p, size_t n) {
+    if (!fxmem_owns_slice(s->buffer, s->used, p, n))
+        return 0;
+    if (fxmem_arena_is_last(s, p, n)) {
+        poison(p, n, 0xA5);
+        s->used -= n;
+    }
+    return 1;
+}
+void fxmem_arena_restore(fxmem_arena *s, size_t mark) {
+    if (mark < s->used) {
+        poison(s->buffer + mark, s->used - mark, 0xA5);
+        s->used = mark;
+    }
+}
+void fxmem_arena_reset(fxmem_arena *s) { fxmem_arena_restore(s, 0); }
+void fxmem_stack_init(fxmem_stack *out, void *p, size_t n) {
+    *out = (fxmem_stack){p, n, 0, 0, 0, 0};
+}
+void *fxmem_stack_alloc(fxmem_stack *s, uint32_t side, size_t n, size_t a) {
+    if (!s->buffer || side > 1 || !fxmem_valid_alignment(a) || s->front_used > s->capacity ||
+        s->back_used > s->capacity - s->front_used)
+        return NULL;
+    size_t base = (uintptr_t)s->buffer, remaining = s->capacity - s->front_used - s->back_used;
+    if (side == FXMEM_FRONT) {
+        size_t skip;
+        if (!fxmem_padding(&skip, base + s->front_used, a) || skip > remaining ||
+            n > remaining - skip)
+            return NULL;
+        size_t start = s->front_used + skip;
+        s->front_used = start + n;
+        s->front_high_water = maximum(s->front_high_water, s->front_used);
+        return s->buffer + start;
+    }
+    if (n > remaining)
+        return NULL;
+    size_t start = fxmem_backward(base + s->capacity - s->back_used - n, a);
+    if (start < base + s->front_used)
+        return NULL;
+    s->back_used = base + s->capacity - start;
+    s->back_high_water = maximum(s->back_high_water, s->back_used);
+    return (void *)start;
+}
+static int stack_last(const fxmem_stack *s, uint32_t side, const void *p, size_t n) {
+    if (side == FXMEM_FRONT)
+        return fxmem_owns_slice(s->buffer, s->front_used, p, n) &&
+               (uintptr_t)p - (uintptr_t)s->buffer == s->front_used - n;
+    return side == FXMEM_BACK &&
+           (uintptr_t)p == (uintptr_t)s->buffer + s->capacity - s->back_used && n <= s->back_used;
+}
+int32_t fxmem_stack_resize(fxmem_stack *s, uint32_t side, void *p, size_t old, size_t n) {
+    if (side > 1 || !fxmem_owns_slice(s->buffer, s->capacity, p, old))
+        return 0;
+    if (!stack_last(s, side, p, old) || side == FXMEM_BACK)
+        return n <= old;
+    size_t offset = (uintptr_t)p - (uintptr_t)s->buffer;
+    if (offset > s->capacity - s->back_used || n > s->capacity - s->back_used - offset)
+        return 0;
+    s->front_used = offset + n;
+    s->front_high_water = maximum(s->front_high_water, s->front_used);
+    return 1;
+}
+int32_t fxmem_stack_free(fxmem_stack *s, uint32_t side, void *p, size_t n) {
+    if (side > 1 || !fxmem_owns_slice(s->buffer, s->capacity, p, n))
+        return 0;
+    if (stack_last(s, side, p, n)) {
+        poison(p, n, 0x5A);
+        if (side == FXMEM_FRONT)
+            s->front_used -= n;
+        else
+            s->back_used = s->capacity - ((uintptr_t)p - (uintptr_t)s->buffer) - n;
+    }
+    return 1;
+}
+void fxmem_stack_restore(fxmem_stack *s, uint32_t side, size_t mark) {
+    if (side == FXMEM_FRONT && mark < s->front_used) {
+        poison(s->buffer + mark, s->front_used - mark, 0x5A);
+        s->front_used = mark;
+    } else if (side == FXMEM_BACK && mark < s->back_used) {
+        poison(s->buffer + s->capacity - s->back_used, s->back_used - mark, 0x5A);
+        s->back_used = mark;
+    }
+}
+void fxmem_stack_reset(fxmem_stack *s, uint32_t side) { fxmem_stack_restore(s, side, 0); }
+int32_t fxmem_stack_side_of(const fxmem_stack *s, const void *p, size_t n) {
+    if (!fxmem_owns_slice(s->buffer, s->capacity, p, n))
+        return -1;
+    return (uintptr_t)p - (uintptr_t)s->buffer < s->front_used ? FXMEM_FRONT : FXMEM_BACK;
+}
+static int block_for(size_t n, size_t *out) {
+    size_t rounded;
+    if (!fxmem_forward(&rounded, n, GRAN))
+        return 0;
+    *out = maximum(MIN_BLOCK, rounded);
+    return 1;
+}
+void fxmem_free_list_init_aligned(fxmem_free_list *out, void *p, size_t n) {
+    *out = (fxmem_free_list){p, n, NULL, 0, 0};
+    size_t usable = fxmem_backward(n, GRAN);
+    if (usable >= MIN_BLOCK) {
+        out->first = p;
+        out->first->size = usable;
+        out->first->next = NULL;
+    }
+}
+void fxmem_free_list_init(fxmem_free_list *out, void *p, size_t n) {
+    size_t skip;
+    if (!fxmem_padding(&skip, (uintptr_t)p, GRAN)) {
+        *out = (fxmem_free_list){NULL, 0, NULL, 0, 0};
+        return;
+    }
+    if (skip > n) {
+        *out = (fxmem_free_list){(uint8_t *)((uintptr_t)p + skip), 0, NULL, 0, 0};
+        return;
+    }
+    size_t usable = fxmem_backward(n - skip, GRAN);
+    if (usable < MIN_BLOCK)
+        usable = 0;
+    fxmem_free_list_init_aligned(out, (void *)((uintptr_t)p + skip), usable);
+}
+void fxmem_free_list_reset(fxmem_free_list *s) {
+    poison(s->buffer, s->capacity, 0xF7);
+    fxmem_free_list next;
+    fxmem_free_list_init_aligned(&next, s->buffer, s->capacity);
+    next.high_water = s->high_water;
+    *s = next;
+}
+size_t fxmem_free_list_capacity(const fxmem_free_list *s) {
+    size_t usable = fxmem_backward(s->capacity, GRAN);
+    return usable >= MIN_BLOCK ? usable : 0;
+}
+size_t fxmem_free_list_free_bytes(const fxmem_free_list *s) {
+    size_t total = 0;
+    for (fxmem_node *n = s->first; n; n = n->next)
+        total += n->size;
+    return total;
+}
+size_t fxmem_free_list_largest(const fxmem_free_list *s) {
+    size_t largest = 0;
+    for (fxmem_node *n = s->first; n; n = n->next)
+        largest = maximum(largest, n->size);
+    return largest;
+}
+size_t fxmem_free_list_blocks(const fxmem_free_list *s) {
+    size_t count = 0;
+    for (fxmem_node *n = s->first; n; n = n->next)
+        count++;
+    return count;
+}
+int32_t fxmem_free_list_verify(const fxmem_free_list *s) {
+    uintptr_t start = (uintptr_t)s->buffer, prev = start;
+    size_t total = 0;
+    for (fxmem_node *n = s->first; n; n = n->next) {
+        uintptr_t p = (uintptr_t)n;
+        if (p < prev || !fxmem_is_aligned(p, GRAN) ||
+            !fxmem_owns_slice(s->buffer, s->capacity, n, MIN_BLOCK))
+            return 0;
+        if (n->size < MIN_BLOCK || !fxmem_is_aligned(n->size, GRAN) ||
+            !fxmem_owns_slice(s->buffer, s->capacity, n, n->size))
+            return 0;
+        if (p == prev && prev != start)
+            return 0;
+        prev = p + n->size;
+        if (!add(total, n->size, &total))
+            return 0;
+    }
+    size_t cap = fxmem_free_list_capacity(s);
+    return total <= cap && s->used == cap - total;
+}
+void *fxmem_free_list_alloc(fxmem_free_list *s, size_t n, size_t a) {
+    size_t want;
+    if (!fxmem_valid_alignment(a) || !block_for(n, &want))
+        return NULL;
+    a = maximum(a, GRAN);
+    fxmem_node *prev = NULL;
+    for (fxmem_node *node = s->first; node; prev = node, node = node->next) {
+        size_t address = (uintptr_t)node, payload;
+        if (!fxmem_forward(&payload, address, a))
+            continue;
+        if (payload != address && payload - address < MIN_BLOCK) {
+            size_t from;
+            if (!add(address, MIN_BLOCK, &from) || !fxmem_forward(&payload, from, a))
+                continue;
+        }
+        size_t front = payload - address;
+        if (front > node->size || want > node->size - front)
+            continue;
+        size_t back = node->size - front - want;
+        if (back && back < MIN_BLOCK)
+            continue;
+        fxmem_node *after = node->next, *tail = NULL;
+        if (back) {
+            tail = (fxmem_node *)(payload + want);
+            tail->size = back;
+            tail->next = after;
+        }
+        if (front) {
+            node->size = front;
+            node->next = tail ? tail : after;
+        } else {
+            if (prev)
+                prev->next = tail ? tail : after;
+            else
+                s->first = tail ? tail : after;
+        }
+        s->used += want;
+        s->high_water = maximum(s->high_water, s->used);
+        return (void *)payload;
+    }
+    return NULL;
+}
+static int release_block(fxmem_free_list *s, uintptr_t address, size_t size) {
+    if (!fxmem_is_aligned(address, GRAN) || size < MIN_BLOCK || !fxmem_is_aligned(size, GRAN) ||
+        size > s->used || !fxmem_owns_slice(s->buffer, s->capacity, (void *)address, size))
+        return 0;
+    fxmem_node *prev = NULL, *next = s->first;
+    while (next && (uintptr_t)next < address) {
+        prev = next;
+        next = next->next;
+    }
+    if ((prev && prev->size > address - (uintptr_t)prev) ||
+        (next && size > (uintptr_t)next - address))
+        return 0;
+    poison((void *)address, size, 0xF7);
+    fxmem_node *node = (fxmem_node *)address;
+    node->size = size;
+    node->next = next;
+    if (prev)
+        prev->next = node;
+    else
+        s->first = node;
+    s->used -= size;
+    if (next && address + size == (uintptr_t)next) {
+        node->size += next->size;
+        node->next = next->next;
+    }
+    if (prev && (uintptr_t)prev + prev->size == address) {
+        prev->size += node->size;
+        prev->next = node->next;
+    }
+    return 1;
+}
+int32_t fxmem_free_list_free(fxmem_free_list *s, void *p, size_t n) {
+    size_t size;
+    return block_for(n, &size) && release_block(s, (uintptr_t)p, size);
+}
+int32_t fxmem_free_list_resize(fxmem_free_list *s, void *p, size_t old_len, size_t new_len) {
+    size_t old, n;
+    if (!block_for(old_len, &old) || !block_for(new_len, &n) ||
+        !fxmem_owns_slice(s->buffer, s->capacity, p, old))
+        return 0;
+    if (n == old)
+        return 1;
+    uintptr_t address = (uintptr_t)p;
+    if (n < old) {
+        size_t tail = old - n;
+        return tail >= MIN_BLOCK && release_block(s, address + n, tail);
+    }
+    size_t extra = n - old;
+    uintptr_t after = address + old;
+    fxmem_node *prev = NULL, *node = s->first;
+    while (node && (uintptr_t)node < after) {
+        prev = node;
+        node = node->next;
+    }
+    if (!node || (uintptr_t)node != after || node->size < extra)
+        return 0;
+    size_t left = node->size - extra;
+    if (left && left < MIN_BLOCK)
+        return 0;
+    fxmem_node *node_next = node->next, *replacement = node_next;
+    if (left) {
+        replacement = (fxmem_node *)(after + extra);
+        replacement->size = left;
+        replacement->next = node_next;
+    }
+    if (prev)
+        prev->next = replacement;
+    else
+        s->first = replacement;
+    s->used += extra;
+    s->high_water = maximum(s->high_water, s->used);
+    return 1;
+}
+static uint32_t pool_link(const fxmem_pool *s, uint32_t i) {
+    uint32_t link;
+    memcpy(&link, s->slots + (size_t)i * s->stride + s->link_offset, sizeof(link));
+    return link;
+}
+static void set_link(fxmem_pool *s, uint32_t i, uint32_t link) {
+    memcpy(s->slots + (size_t)i * s->stride + s->link_offset, &link, sizeof(link));
+}
+int32_t fxmem_pool_layout(size_t *stride, size_t *link, size_t size, size_t a) {
+    size_t end;
+    if (!stride || !link || !size || !fxmem_valid_alignment(a) ||
+        !fxmem_forward(link, size, _Alignof(uint32_t)) || !add(*link, sizeof(uint32_t), &end))
+        return 0;
+    return fxmem_forward(stride, end, maximum(a, _Alignof(uint32_t)));
+}
+int32_t fxmem_pool_init(fxmem_pool *out, void *slots, size_t count, size_t stride, size_t size,
+                        size_t value_off, size_t link_off) {
+    size_t bytes;
+    if (count > FXMEM_IN_USE || !size || !stride || value_off > stride ||
+        size > stride - value_off || link_off > stride || sizeof(uint32_t) > stride - link_off ||
+        !multiply(stride, count, &bytes) || (!slots && count) ||
+        (value_off < link_off + sizeof(uint32_t) && link_off < value_off + size))
+        return 0;
+    *out = (fxmem_pool){slots, count, stride, size, value_off, link_off, FXMEM_NONE, 0, 0};
+    fxmem_pool_reset(out);
+    return 1;
+}
+void fxmem_pool_reset(fxmem_pool *s) {
+    poison(s->slots, s->capacity * s->stride, 0xD0);
+    s->first_free = FXMEM_NONE;
+    for (size_t i = s->capacity; i > 0;) {
+        --i;
+        set_link(s, (uint32_t)i, s->first_free);
+        s->first_free = (uint32_t)i;
+    }
+    s->live = 0;
+}
+uint32_t fxmem_pool_create(fxmem_pool *s) {
+    uint32_t i = s->first_free;
+    if (i == FXMEM_NONE || i >= s->capacity)
+        return FXMEM_NONE;
+    s->first_free = pool_link(s, i);
+    set_link(s, i, FXMEM_IN_USE);
+    s->live++;
+    s->high_water = maximum(s->high_water, s->live);
+    return i;
+}
+int32_t fxmem_pool_destroy(fxmem_pool *s, uint32_t i) {
+    if (i >= s->capacity || pool_link(s, i) != FXMEM_IN_USE)
+        return 0;
+    poison(s->slots + (size_t)i * s->stride + s->value_offset, s->value_size, 0xD0);
+    set_link(s, i, s->first_free);
+    s->first_free = i;
+    s->live--;
+    return 1;
+}
+void *fxmem_pool_at(const fxmem_pool *s, uint32_t i) {
+    return i < s->capacity ? s->slots + (size_t)i * s->stride + s->value_offset : NULL;
+}
+uint32_t fxmem_pool_index_of(const fxmem_pool *s, const void *p) {
+    uintptr_t start = (uintptr_t)s->slots;
+    uintptr_t address = (uintptr_t)p;
+    if (address < start || address - start < s->value_offset)
+        return FXMEM_NONE;
+    size_t offset = address - start - s->value_offset;
+    if (offset % s->stride || offset / s->stride >= s->capacity)
+        return FXMEM_NONE;
+    return (uint32_t)(offset / s->stride);
+}
+int32_t fxmem_pool_is_live(const fxmem_pool *s, uint32_t i) {
+    return i < s->capacity && pool_link(s, i) == FXMEM_IN_USE;
+}
+uint32_t fxmem_pool_next(const fxmem_pool *s, uint32_t *cursor) {
+    if (!cursor)
+        return FXMEM_NONE;
+    while (*cursor < s->capacity) {
+        uint32_t i = (*cursor)++;
+        if (fxmem_pool_is_live(s, i))
+            return i;
+    }
+    return FXMEM_NONE;
+}
+void fxmem_tracking_init(fxmem_tracking *out, const fxmem_allocator *child,
+                         fxmem_counters *counters, size_t n) {
+    *out = (fxmem_tracking){*child, counters, n};
+    if (n)
+        memset(counters, 0, n * sizeof(*counters));
+}
+static int budget(fxmem_counters *c, size_t extra) {
+    return extra <= SIZE_MAX - c->live_bytes &&
+           (!c->limit || (c->live_bytes <= c->limit && extra <= c->limit - c->live_bytes));
+}
+static void account(fxmem_counters *c, size_t old, size_t n) {
+    if (n >= old) {
+        size_t extra = n - old;
+        c->live_bytes += extra;
+        c->total_bytes += extra;
+        c->peak_bytes = maximum(c->peak_bytes, c->live_bytes);
+    } else
+        c->live_bytes -= old - n;
+}
+void *fxmem_tracking_alloc(fxmem_tracking *s, size_t tag, size_t n, size_t a, uintptr_t ra) {
+    if (tag >= s->count || !fxmem_valid_alignment(a) || !s->child.alloc)
+        return NULL;
+    fxmem_counters *c = &s->counters[tag];
+    if (!budget(c, n)) {
+        c->refused_count++;
+        return NULL;
+    }
+    void *p = s->child.alloc(s->child.context, s->child.tag, n, a, ra);
+    if (!p) {
+        c->refused_count++;
+        return NULL;
+    }
+    account(c, 0, n);
+    c->live_count++;
+    c->total_count++;
+    return p;
+}
+int32_t fxmem_tracking_resize(fxmem_tracking *s, size_t tag, void *p, size_t old, size_t a,
+                              size_t n, uintptr_t ra) {
+    if (tag >= s->count || !s->child.resize)
+        return 0;
+    fxmem_counters *c = &s->counters[tag];
+    if (!c->live_count || c->live_bytes < old)
+        return 0;
+    if (n > old && !budget(c, n - old)) {
+        c->refused_count++;
+        return 0;
+    }
+    if (!s->child.resize(s->child.context, s->child.tag, p, old, a, n, ra))
+        return 0;
+    account(c, old, n);
+    return 1;
+}
+void *fxmem_tracking_remap(fxmem_tracking *s, size_t tag, void *p, size_t old, size_t a, size_t n,
+                           uintptr_t ra) {
+    if (tag >= s->count || !s->child.remap)
+        return NULL;
+    fxmem_counters *c = &s->counters[tag];
+    if (!c->live_count || c->live_bytes < old)
+        return NULL;
+    if (n > old && !budget(c, n - old)) {
+        c->refused_count++;
+        return NULL;
+    }
+    void *next = s->child.remap(s->child.context, s->child.tag, p, old, a, n, ra);
+    if (!next)
+        return NULL;
+    account(c, old, n);
+    return next;
+}
+int32_t fxmem_tracking_free(fxmem_tracking *s, size_t tag, void *p, size_t n, size_t a,
+                            uintptr_t ra) {
+    if (tag >= s->count || !s->child.free)
+        return 0;
+    fxmem_counters *c = &s->counters[tag];
+    if (!c->live_count || n > c->live_bytes)
+        return 0;
+    c->live_count--;
+    c->live_bytes -= n;
+    s->child.free(s->child.context, s->child.tag, p, n, a, ra);
+    return 1;
+}
+int32_t fxmem_tracking_set_limit(fxmem_tracking *s, size_t tag, size_t n) {
+    if (tag >= s->count)
+        return 0;
+    s->counters[tag].limit = n;
+    return 1;
+}
+void fxmem_tracking_totals(fxmem_counters *out, const fxmem_tracking *s) {
+    *out = (fxmem_counters){0};
+    for (size_t i = 0; i < s->count; i++) {
+        const fxmem_counters *c = &s->counters[i];
+        out->live_bytes += c->live_bytes;
+        out->live_count += c->live_count;
+        out->peak_bytes += c->peak_bytes;
+        out->total_bytes += c->total_bytes;
+        out->total_count += c->total_count;
+        out->refused_count += c->refused_count;
+        out->limit += c->limit;
+    }
+}
+size_t fxmem_tracking_leak_count(const fxmem_tracking *s) {
+    size_t n = 0;
+    for (size_t i = 0; i < s->count; i++)
+        n += (s->counters[i].live_count != 0 || s->counters[i].live_bytes != 0);
+    return n;
+}
+int32_t fxmem_tracking_reset(fxmem_tracking *s) {
+    if (fxmem_tracking_leak_count(s))
+        return 0;
+    for (size_t i = 0; i < s->count; i++) {
+        size_t limit = s->counters[i].limit;
+        s->counters[i] = (fxmem_counters){0};
+        s->counters[i].limit = limit;
+    }
+    return 1;
+}
+typedef struct text_writer {
+    char *out;
+    size_t cap, used;
+} text_writer;
+static void text(text_writer *w, const char *format, ...) {
+    va_list args;
+    va_start(args, format);
+    size_t available = w->used < w->cap ? w->cap - w->used : 0;
+    int n = vsnprintf(available ? w->out + w->used : NULL, available, format, args);
+    va_end(args);
+    if (n > 0)
+        w->used += (size_t)n;
+}
+size_t fxmem_tracking_report(char *out, size_t cap, const fxmem_tracking *s,
+                             const char *const *names) {
+    text_writer w = {out, cap, 0};
+    size_t width = 10;
+    for (size_t i = 0; i < s->count; i++)
+        if (names && names[i])
+            width = maximum(width, strlen(names[i]) + 2);
+    if (width > INT_MAX)
+        return 0;
+    text(&w, "%-*s%11s%12s%12s%9s%11s\n", (int)width, "category", "live", "peak", "total", "blocks",
+         "limit");
+    for (size_t i = 0; i < s->count; i++) {
+        const fxmem_counters *c = &s->counters[i];
+        char name[32], live[64], peak[64], total[64], limit[64];
+        snprintf(name, sizeof(name), "%zu", i);
+        fxmem_format_size(live, sizeof(live), c->live_bytes);
+        fxmem_format_size(peak, sizeof(peak), c->peak_bytes);
+        fxmem_format_size(total, sizeof(total), c->total_bytes);
+        if (c->limit)
+            fxmem_format_size(limit, sizeof(limit), c->limit);
+        else
+            strcpy(limit, "-");
+        text(&w, "%-*s%11s%12s%12s%9zu%11s", (int)width, names && names[i] ? names[i] : name, live,
+             peak, total, c->live_count, limit);
+        if (c->refused_count)
+            text(&w, "   %zu refused", c->refused_count);
+        text(&w, "\n");
+    }
+    fxmem_counters all;
+    fxmem_tracking_totals(&all, s);
+    char live[64], total[64];
+    fxmem_format_size(live, sizeof(live), all.live_bytes);
+    fxmem_format_size(total, sizeof(total), all.total_bytes);
+    text(&w, "%-*s%11s%12s%12s%9zu\n", (int)width, "total", live, "", total, all.live_count);
+    if (all.live_count)
+        text(&w, "\n%zu of %zu categories still hold something.\n", fxmem_tracking_leak_count(s),
+             s->count);
+    return w.used;
+}
+static void *system_alloc(void *ctx, size_t tag, size_t n, size_t a, uintptr_t ra) {
+    (void)ctx;
+    (void)tag;
+    (void)ra;
+    size_t total;
+    if (!fxmem_valid_alignment(a))
+        return NULL;
+    a = maximum(a, _Alignof(void *));
+    if (!add(n ? n : 1, a - 1, &total) || !add(total, sizeof(void *), &total))
+        return NULL;
+    void *base = malloc(total);
+    if (!base)
+        return NULL;
+    size_t address;
+    if (!fxmem_forward(&address, (uintptr_t)base + sizeof(void *), a)) {
+        free(base);
+        return NULL;
+    }
+    memcpy((void *)(address - sizeof(void *)), &base, sizeof(base));
+    return (void *)address;
+}
+static void system_free(void *ctx, size_t tag, void *p, size_t n, size_t a, uintptr_t ra) {
+    (void)ctx;
+    (void)tag;
+    (void)n;
+    (void)a;
+    (void)ra;
+    if (p) {
+        void *base;
+        memcpy(&base, (uint8_t *)p - sizeof(void *), sizeof(base));
+        free(base);
+    }
+}
+static int32_t system_resize(void *ctx, size_t tag, void *p, size_t old, size_t a, size_t n,
+                             uintptr_t ra) {
+    (void)ctx;
+    (void)tag;
+    (void)p;
+    (void)a;
+    (void)ra;
+    return n <= old;
+}
+static void *system_remap(void *ctx, size_t tag, void *p, size_t old, size_t a, size_t n,
+                          uintptr_t ra) {
+    if (n <= old)
+        return p;
+    void *next = system_alloc(ctx, tag, n, a, ra);
+    if (!next)
+        return NULL;
+    memcpy(next, p, old);
+    system_free(ctx, tag, p, old, a, ra);
+    return next;
+}
+struct fxmem_resource {
+    size_t refs;
+    uint32_t kind;
+    void *backing;
+    size_t backing_size, backing_alignment;
+    int borrowed;
+    fxmem_resource *parent;
+    size_t parent_tag;
+    union {
+        fxmem_arena arena;
+        fxmem_stack stack;
+        fxmem_free_list list;
+        fxmem_pool pool;
+        fxmem_tracking tracking;
+    } state;
+};
+static void *resource_cb_alloc(void *ctx, size_t tag, size_t n, size_t a, uintptr_t ra) {
+    (void)ra;
+    return fxmem_resource_alloc(ctx, tag, n, a);
+}
+static int32_t resource_cb_resize(void *ctx, size_t tag, void *p, size_t old, size_t a, size_t n,
+                                  uintptr_t ra) {
+    (void)ra;
+    return fxmem_resource_resize(ctx, tag, p, old, a, n);
+}
+static void *resource_cb_remap(void *ctx, size_t tag, void *p, size_t old, size_t a, size_t n,
+                               uintptr_t ra) {
+    (void)ra;
+    return fxmem_resource_remap(ctx, tag, p, old, a, n);
+}
+static void resource_cb_free(void *ctx, size_t tag, void *p, size_t n, size_t a, uintptr_t ra) {
+    (void)ra;
+    (void)fxmem_resource_free(ctx, tag, p, n, a);
+}
+static fxmem_allocator child_allocator(fxmem_resource *parent, size_t tag) {
+    return parent
+               ? (fxmem_allocator){parent,
+                                   tag,
+                                   resource_cb_alloc,
+                                   resource_cb_resize,
+                                   resource_cb_remap,
+                                   resource_cb_free}
+               : (fxmem_allocator){NULL, 0, system_alloc, system_resize, system_remap, system_free};
+}
+static int valid_tag(const fxmem_resource *s, size_t tag) {
+    return s && (s->kind == FXMEM_STACK      ? tag <= 1
+                 : s->kind == FXMEM_TRACKING ? tag < s->state.tracking.count
+                                             : tag == 0 && s->kind != FXMEM_POOL);
+}
+fxmem_resource *fxmem_resource_create(uint32_t kind, size_t capacity, size_t value_size,
+                                      size_t alignment, fxmem_resource *parent, size_t parent_tag) {
+    if (kind > FXMEM_TRACKING || (parent && !valid_tag(parent, parent_tag)))
+        return NULL;
+    fxmem_resource *s = calloc(1, sizeof(*s));
+    if (!s)
+        return NULL;
+    s->refs = 1;
+    s->kind = kind;
+    s->parent = parent;
+    s->parent_tag = parent_tag;
+    s->backing_alignment = maximum(GRAN, 16);
+    fxmem_allocator child = child_allocator(parent, parent_tag);
+    size_t stride = 0, link = 0, bytes = capacity;
+    if (kind == FXMEM_POOL) {
+        if (capacity > FXMEM_IN_USE || !fxmem_pool_layout(&stride, &link, value_size, alignment) ||
+            !multiply(stride, capacity, &bytes))
+            goto fail;
+        s->backing_alignment = maximum(s->backing_alignment, alignment);
+    }
+    if (kind == FXMEM_TRACKING) {
+        if (!multiply(capacity, sizeof(fxmem_counters), &bytes))
+            goto fail; /* Counters are bookkeeping, not allocations charged to the tracked child. */
+        s->backing = calloc(capacity ? capacity : 1, sizeof(fxmem_counters));
+    } else
+        s->backing = child.alloc(child.context, child.tag, bytes, s->backing_alignment, 0);
+    if (!s->backing)
+        goto fail;
+    s->backing_size = bytes;
+    switch (kind) {
+    case FXMEM_ARENA:
+        fxmem_arena_init(&s->state.arena, s->backing, bytes);
+        break;
+    case FXMEM_STACK:
+        fxmem_stack_init(&s->state.stack, s->backing, bytes);
+        break;
+    case FXMEM_FREE_LIST:
+        fxmem_free_list_init_aligned(&s->state.list, s->backing, bytes);
+        break;
+    case FXMEM_POOL:
+        if (!fxmem_pool_init(&s->state.pool, s->backing, capacity, stride, value_size, 0, link))
+            goto fail_backing;
+        break;
+    case FXMEM_TRACKING:
+        fxmem_tracking_init(&s->state.tracking, &child, s->backing, capacity);
+        break;
+    }
+    if (parent)
+        fxmem_resource_retain(parent);
+    return s;
+fail_backing:
+    child.free(child.context, child.tag, s->backing, bytes, s->backing_alignment, 0);
+fail:
+    free(s);
+    return NULL;
+}
+fxmem_resource *fxmem_resource_borrow(uint32_t kind, void *buffer, size_t n) {
+    if (kind > FXMEM_FREE_LIST || (!buffer && n))
+        return NULL;
+    fxmem_resource *s = calloc(1, sizeof(*s));
+    if (!s)
+        return NULL;
+    s->refs = 1;
+    s->kind = kind;
+    s->borrowed = 1;
+    s->backing = buffer;
+    s->backing_size = n;
+    if (kind == FXMEM_ARENA)
+        fxmem_arena_init(&s->state.arena, buffer, n);
+    else if (kind == FXMEM_STACK)
+        fxmem_stack_init(&s->state.stack, buffer, n);
+    else
+        fxmem_free_list_init(&s->state.list, buffer, n);
+    return s;
+}
+void fxmem_resource_retain(fxmem_resource *s) {
+    if (s)
+        s->refs++;
+}
+void fxmem_resource_release(fxmem_resource *s) {
+    if (!s || --s->refs)
+        return;
+    fxmem_resource *parent = s->parent;
+    if (!s->borrowed) {
+        if (s->kind == FXMEM_TRACKING)
+            free(s->backing);
+        else {
+            fxmem_allocator child = child_allocator(parent, s->parent_tag);
+            child.free(child.context, child.tag, s->backing, s->backing_size, s->backing_alignment,
+                       0);
+        }
+    }
+    free(s);
+    if (parent)
+        fxmem_resource_release(parent);
+}
+void *fxmem_resource_alloc(fxmem_resource *s, size_t tag, size_t n, size_t a) {
+    if (!valid_tag(s, tag))
+        return NULL;
+    switch (s->kind) {
+    case FXMEM_ARENA:
+        return fxmem_arena_alloc(&s->state.arena, n, a);
+    case FXMEM_STACK:
+        return fxmem_stack_alloc(&s->state.stack, (uint32_t)tag, n, a);
+    case FXMEM_FREE_LIST:
+        return fxmem_free_list_alloc(&s->state.list, n, a);
+    case FXMEM_TRACKING:
+        return fxmem_tracking_alloc(&s->state.tracking, tag, n, a, 0);
+    default:
+        return NULL;
+    }
+}
+int32_t fxmem_resource_resize(fxmem_resource *s, size_t tag, void *p, size_t old, size_t a,
+                              size_t n) {
+    if (!valid_tag(s, tag) || !fxmem_is_aligned((uintptr_t)p, a))
+        return 0;
+    switch (s->kind) {
+    case FXMEM_ARENA:
+        return fxmem_arena_resize(&s->state.arena, p, old, n);
+    case FXMEM_STACK:
+        return fxmem_stack_resize(&s->state.stack, (uint32_t)tag, p, old, n);
+    case FXMEM_FREE_LIST:
+        return fxmem_free_list_resize(&s->state.list, p, old, n);
+    case FXMEM_TRACKING:
+        return fxmem_tracking_resize(&s->state.tracking, tag, p, old, a, n, 0);
+    default:
+        return 0;
+    }
+}
+void *fxmem_resource_remap(fxmem_resource *s, size_t tag, void *p, size_t old, size_t a, size_t n) {
+    if (!valid_tag(s, tag) || !fxmem_is_aligned((uintptr_t)p, a))
+        return NULL;
+    if (s->kind == FXMEM_TRACKING)
+        return fxmem_tracking_remap(&s->state.tracking, tag, p, old, a, n, 0);
+    return fxmem_resource_resize(s, tag, p, old, a, n) ? p : NULL;
+}
+int32_t fxmem_resource_free(fxmem_resource *s, size_t tag, void *p, size_t n, size_t a) {
+    if (!valid_tag(s, tag) || !fxmem_is_aligned((uintptr_t)p, a))
+        return 0;
+    switch (s->kind) {
+    case FXMEM_ARENA:
+        return fxmem_arena_free(&s->state.arena, p, n);
+    case FXMEM_STACK:
+        return fxmem_stack_free(&s->state.stack, (uint32_t)tag, p, n);
+    case FXMEM_FREE_LIST:
+        return fxmem_free_list_free(&s->state.list, p, n);
+    case FXMEM_TRACKING:
+        return fxmem_tracking_free(&s->state.tracking, tag, p, n, a, 0);
+    default:
+        return 0;
+    }
+}
+void fxmem_resource_info(fxmem_info *out, const fxmem_resource *s) {
+    *out = (fxmem_info){0};
+    if (!s)
+        return;
+    out->bytes = s->backing_size;
+    switch (s->kind) {
+    case FXMEM_ARENA: {
+        const fxmem_arena *p = &s->state.arena;
+        out->capacity = p->capacity;
+        out->used = p->used;
+        out->high_water = p->high_water;
+        out->remaining = p->capacity - p->used;
+        break;
+    }
+    case FXMEM_STACK: {
+        const fxmem_stack *p = &s->state.stack;
+        out->capacity = p->capacity;
+        out->front_used = p->front_used;
+        out->back_used = p->back_used;
+        out->front_high_water = p->front_high_water;
+        out->back_high_water = p->back_high_water;
+        out->used = p->front_used + p->back_used;
+        out->high_water = maximum(p->front_high_water, p->back_high_water);
+        out->remaining = p->capacity - out->used;
+        break;
+    }
+    case FXMEM_FREE_LIST: {
+        const fxmem_free_list *p = &s->state.list;
+        out->capacity = fxmem_free_list_capacity(p);
+        out->used = p->used;
+        out->high_water = p->high_water;
+        out->remaining = fxmem_free_list_free_bytes(p);
+        out->largest_free = fxmem_free_list_largest(p);
+        out->block_count = fxmem_free_list_blocks(p);
+        break;
+    }
+    case FXMEM_POOL: {
+        const fxmem_pool *p = &s->state.pool;
+        out->capacity = p->capacity;
+        out->live = p->live;
+        out->used = p->live * p->stride;
+        out->high_water = p->high_water;
+        out->remaining = p->capacity - p->live;
+        break;
+    }
+    case FXMEM_TRACKING: {
+        fxmem_counters all;
+        fxmem_tracking_totals(&all, &s->state.tracking);
+        out->used = all.live_bytes;
+        out->live = all.live_count;
+        out->high_water = all.peak_bytes;
+        break;
+    }
+    }
+}
+int32_t fxmem_resource_reset(fxmem_resource *s, size_t tag) {
+    if (!s)
+        return 0;
+    switch (s->kind) {
+    case FXMEM_ARENA:
+        if (tag)
+            return 0;
+        fxmem_arena_reset(&s->state.arena);
+        return 1;
+    case FXMEM_STACK:
+        if (tag > 1)
+            return 0;
+        fxmem_stack_reset(&s->state.stack, (uint32_t)tag);
+        return 1;
+    case FXMEM_FREE_LIST:
+        if (tag)
+            return 0;
+        fxmem_free_list_reset(&s->state.list);
+        return 1;
+    case FXMEM_POOL:
+        if (tag)
+            return 0;
+        fxmem_pool_reset(&s->state.pool);
+        return 1;
+    case FXMEM_TRACKING:
+        return tag == 0 && fxmem_tracking_reset(&s->state.tracking);
+    default:
+        return 0;
+    }
+}
+size_t fxmem_resource_mark(const fxmem_resource *s, size_t tag) {
+    if (!s)
+        return 0;
+    if (s->kind == FXMEM_ARENA)
+        return s->state.arena.used;
+    if (s->kind == FXMEM_STACK && tag <= 1)
+        return tag ? s->state.stack.back_used : s->state.stack.front_used;
+    return 0;
+}
+int32_t fxmem_resource_restore(fxmem_resource *s, size_t tag, size_t mark) {
+    if (!s)
+        return 0;
+    if (s->kind == FXMEM_ARENA && tag == 0) {
+        fxmem_arena_restore(&s->state.arena, mark);
+        return 1;
+    }
+    if (s->kind == FXMEM_STACK && tag <= 1) {
+        fxmem_stack_restore(&s->state.stack, (uint32_t)tag, mark);
+        return 1;
+    }
+    return 0;
+}
+int32_t fxmem_resource_owns(const fxmem_resource *s, const void *p, size_t n) {
+    if (!s)
+        return 0;
+    if (s->kind == FXMEM_FREE_LIST)
+        return fxmem_owns_slice(s->state.list.buffer, s->state.list.capacity, p, n);
+    return s->kind != FXMEM_TRACKING && fxmem_owns_slice(s->backing, s->backing_size, p, n);
+}
+int32_t fxmem_resource_is_last(const fxmem_resource *s, const void *p, size_t n) {
+    return s && s->kind == FXMEM_ARENA && fxmem_arena_is_last(&s->state.arena, p, n);
+}
+int32_t fxmem_resource_side_of(const fxmem_resource *s, const void *p, size_t n) {
+    return s && s->kind == FXMEM_STACK ? fxmem_stack_side_of(&s->state.stack, p, n) : -1;
+}
+uint32_t fxmem_resource_pool_create(fxmem_resource *s) {
+    return s && s->kind == FXMEM_POOL ? fxmem_pool_create(&s->state.pool) : FXMEM_NONE;
+}
+int32_t fxmem_resource_pool_destroy(fxmem_resource *s, uint32_t i) {
+    return s && s->kind == FXMEM_POOL && fxmem_pool_destroy(&s->state.pool, i);
+}
+void *fxmem_resource_pool_at(const fxmem_resource *s, uint32_t i) {
+    return s && s->kind == FXMEM_POOL ? fxmem_pool_at(&s->state.pool, i) : NULL;
+}
+uint32_t fxmem_resource_pool_index_of(const fxmem_resource *s, const void *p) {
+    return s && s->kind == FXMEM_POOL ? fxmem_pool_index_of(&s->state.pool, p) : FXMEM_NONE;
+}
+int32_t fxmem_resource_pool_is_live(const fxmem_resource *s, uint32_t i) {
+    return s && s->kind == FXMEM_POOL && fxmem_pool_is_live(&s->state.pool, i);
+}
+uint32_t fxmem_resource_pool_next(const fxmem_resource *s, uint32_t *cursor) {
+    return s && s->kind == FXMEM_POOL ? fxmem_pool_next(&s->state.pool, cursor) : FXMEM_NONE;
+}
+int32_t fxmem_resource_set_limit(fxmem_resource *s, size_t tag, size_t n) {
+    return s && s->kind == FXMEM_TRACKING && fxmem_tracking_set_limit(&s->state.tracking, tag, n);
+}
+int32_t fxmem_resource_stats(fxmem_counters *out, const fxmem_resource *s, size_t tag) {
+    if (!out || !s || s->kind != FXMEM_TRACKING || tag >= s->state.tracking.count)
+        return 0;
+    *out = s->state.tracking.counters[tag];
+    return 1;
+}
+void fxmem_resource_totals(fxmem_counters *out, const fxmem_resource *s) {
+    if (s && s->kind == FXMEM_TRACKING)
+        fxmem_tracking_totals(out, &s->state.tracking);
+    else
+        *out = (fxmem_counters){0};
+}
+size_t fxmem_resource_leak_count(const fxmem_resource *s) {
+    return s && s->kind == FXMEM_TRACKING ? fxmem_tracking_leak_count(&s->state.tracking) : 0;
+}
+size_t fxmem_resource_report(char *out, size_t cap, const fxmem_resource *s,
+                             const char *const *names) {
+    if (s && s->kind == FXMEM_TRACKING)
+        return fxmem_tracking_report(out, cap, &s->state.tracking, names);
+    if (cap && out)
+        *out = 0;
+    return 0;
+}
+
+fxmem_resource *fxmem_resource_pool_borrow(void *slots, size_t count, size_t stride, size_t size,
+                                           size_t value_off, size_t link_off) {
+    fxmem_resource *s = calloc(1, sizeof(*s));
+    if (!s)
+        return NULL;
+    if (!fxmem_pool_init(&s->state.pool, slots, count, stride, size, value_off, link_off)) {
+        free(s);
+        return NULL;
+    }
+    s->refs = 1;
+    s->kind = FXMEM_POOL;
+    s->borrowed = 1;
+    s->backing = slots;
+    s->backing_size = count * stride;
+    return s;
+}
+int32_t fxmem_resource_verify(const fxmem_resource *s) {
+    return s && s->kind == FXMEM_FREE_LIST && fxmem_free_list_verify(&s->state.list);
+}
