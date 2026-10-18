@@ -606,7 +606,7 @@ size_t fxmem_tracking_report(char *out, size_t cap, const fxmem_tracking *s,
         if (c->limit)
             fxmem_format_size(limit, sizeof(limit), c->limit);
         else
-            strcpy(limit, "-");
+            memcpy(limit, "-", 2);
         text(&w, "%-*s%11s%12s%12s%9zu%11s", (int)width, names && names[i] ? names[i] : name, live,
              peak, total, c->live_count, limit);
         if (c->refused_count)

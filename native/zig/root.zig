@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: BSL-1.0
+const builtin = @import("builtin");
 pub const layout = @import("layout.zig");
 pub const Arena = @import("Arena.zig");
 pub const Stack = @import("Stack.zig");
@@ -16,4 +17,9 @@ pub inline fn mib(n: usize) usize {
 }
 pub inline fn gib(n: usize) usize {
     return n << 30;
+}
+
+comptime {
+    // The heap the C asks for, where there is no C library to have it.
+    if (builtin.os.tag == .freestanding and builtin.cpu.arch.isWasm()) _ = @import("freestanding.zig");
 }
