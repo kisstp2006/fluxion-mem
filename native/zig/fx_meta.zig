@@ -77,12 +77,6 @@ fn alignOf(comptime T: type) comptime_int {
     };
 }
 
-/// What `Type.Pointer.alignment` was in 0.16: the alignment written, or that
-/// of the child.
-pub inline fn pointerAlignment(comptime pointer: Type.Pointer) comptime_int {
-    return pointer.attrs.@"align" orelse alignOf(pointer.child);
-}
-
 /// What `Type.Pointer.address_space` was in 0.16.
 pub inline fn pointerAddressSpace(comptime pointer: Type.Pointer) std.lang.AddressSpace {
     return pointer.attrs.@"addrspace" orelse .generic;
@@ -296,14 +290,12 @@ test "an inline for over the helper needs no comptime at the call" {
     try testing.expectEqual(@as(usize, 3), countFields(struct { a: u8, b: u8, c: u8 }));
 }
 
-test "a pointer's alignment is the one written or the child's" {
+test "a pointer's address space is generic when none is written" {
     const plain = @typeInfo(*const u32).pointer;
-    try testing.expectEqual(@as(comptime_int, 4), pointerAlignment(plain));
-    const wide = @typeInfo(*align(16) u8).pointer;
-    try testing.expectEqual(@as(comptime_int, 16), pointerAlignment(wide));
-    const opaque_pointer = @typeInfo(*anyopaque).pointer;
-    try testing.expectEqual(@as(comptime_int, 1), pointerAlignment(opaque_pointer));
     try testing.expectEqual(std.lang.AddressSpace.generic, pointerAddressSpace(plain));
+    try testing.expectEqual(@as(?usize, null), plain.attrs.@"align");
+    const wide = @typeInfo(*align(16) u8).pointer;
+    try testing.expectEqual(@as(?usize, 16), wide.attrs.@"align");
 }
 
 fn sample(a: u8, noalias b: *u8, c: anytype) void {
