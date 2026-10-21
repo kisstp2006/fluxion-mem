@@ -21,5 +21,5 @@ pub inline fn gib(n: usize) usize {
 
 comptime {
     // The heap the C asks for, where there is no C library to have it.
-    if (builtin.os.tag == .freestanding and builtin.cpu.arch.isWasm()) _ = @import("freestanding.zig");
+    if (builtin.target.os.tag == .freestanding and builtin.target.cpu.arch.isWasm()) _ = @import("freestanding.zig");
 }

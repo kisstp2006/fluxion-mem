@@ -123,7 +123,7 @@ test "indices and pointers name the same slot" {
 }
 
 test "a double free is caught" {
-    if (!std.debug.runtime_safety) return error.SkipZigTest;
+    if (!@import("builtin").optimize.runtimeSafety()) return error.SkipZigTest;
 
     var slots: [4]ParticlePool.Slot = undefined;
     var pool: ParticlePool = .init(&slots);
@@ -279,5 +279,5 @@ test "printing says what a pool is holding" {
     var w = std.Io.Writer.fixed(&buf);
     try w.print("{f}", .{&pool});
     try testing.expect(std.mem.startsWith(u8, w.buffered(), "10/64 slots of "));
-    try testing.expect(std.mem.indexOf(u8, w.buffered(), "peak 10") != null);
+    try testing.expect(std.mem.find(u8, w.buffered(), "peak 10") != null);
 }

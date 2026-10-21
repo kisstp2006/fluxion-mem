@@ -37,15 +37,15 @@ pub fn remaining(self: *const Self) usize {
     return self.buffer.len - self.used;
 }
 pub fn mark(self: *const Self) Mark {
-    return @enumFromInt(self.used);
+    return @fromBackingInt(self.used);
 }
 pub fn restore(self: *Self, m: Mark) void {
     var n = self.native();
-    c.fxmem_arena_restore(&n, @intFromEnum(m));
+    c.fxmem_arena_restore(&n, @backingInt(m));
     self.sync(n);
 }
 pub fn reset(self: *Self) void {
-    self.restore(@enumFromInt(0));
+    self.restore(@fromBackingInt(0));
 }
 pub const Scope = struct {
     arena: *Self,

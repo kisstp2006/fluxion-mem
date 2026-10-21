@@ -357,8 +357,8 @@ test "printing says how full it is" {
     var buf: [160]u8 = undefined;
     var w = std.Io.Writer.fixed(&buf);
     try w.print("{f}", .{&list});
-    try testing.expect(std.mem.indexOf(u8, w.buffered(), "1.0 KiB of 4.0 KiB used") != null);
-    try testing.expect(std.mem.indexOf(u8, w.buffered(), "1 free blocks") != null);
+    try testing.expect(std.mem.find(u8, w.buffered(), "1.0 KiB of 4.0 KiB used") != null);
+    try testing.expect(std.mem.find(u8, w.buffered(), "1 free blocks") != null);
 }
 
 const min_block = FreeList.min_block;

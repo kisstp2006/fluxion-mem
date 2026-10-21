@@ -72,7 +72,7 @@ pub const Platform = struct {
                     const unwind = b.pathJoin(&.{ headers, "..", "lib", "linux", arch, "libunwind.a" });
                     artifact.root_module.addObjectFile(.{ .cwd_relative = unwind });
                 }
-                artifact.root_module.addLibraryPath(.{ .cwd_relative = std.fs.path.dirname(self.libraries.?).? });
+                artifact.root_module.addLibraryPath(.{ .cwd_relative = std.Io.Dir.path.dirname(self.libraries.?).? });
             }
         }
     }

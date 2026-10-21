@@ -1,9 +1,6 @@
 // SPDX-License-Identifier: BSL-1.0
 const std = @import("std");
-pub const api = @cImport({
-    @cInclude("fluxion_mem.h");
-    @cInclude("fluxion_mem_layout.h");
-});
+pub const api = @import("c_api");
 pub fn check(ok: c_int) void {
     if (ok == 0) @panic("fluxion-mem: invalid native operation");
 }

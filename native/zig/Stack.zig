@@ -50,18 +50,18 @@ pub fn remaining(self: *const Self) usize {
 pub fn sideOf(self: *const Self, memory: []const u8) ?Side {
     const n = self.native();
     const side = c.fxmem_stack_side_of(&n, memory.ptr, memory.len);
-    return if (side < 0) null else @enumFromInt(side);
+    return if (side < 0) null else @fromBackingInt(@intCast(side));
 }
 pub fn mark(self: *const Self, side: Side) Mark {
-    return @enumFromInt(self.usedBy(side));
+    return @fromBackingInt(self.usedBy(side));
 }
 pub fn restore(self: *Self, side: Side, m: Mark) void {
     var n = self.native();
-    c.fxmem_stack_restore(&n, @intFromEnum(side), @intFromEnum(m));
+    c.fxmem_stack_restore(&n, @backingInt(side), @backingInt(m));
     self.sync(n);
 }
 pub fn reset(self: *Self, side: Side) void {
-    self.restore(side, @enumFromInt(0));
+    self.restore(side, @fromBackingInt(0));
 }
 pub fn resetAll(self: *Self) void {
     self.reset(.front);
@@ -88,7 +88,7 @@ fn Adapter(comptime side: Side) type {
             _ = ra;
             const self: *Self = @ptrCast(@alignCast(ctx));
             var n = self.native();
-            const p = c.fxmem_stack_alloc(&n, @intFromEnum(side), len, a.toByteUnits());
+            const p = c.fxmem_stack_alloc(&n, @backingInt(side), len, a.toByteUnits());
             self.sync(n);
             return @ptrCast(p);
         }
@@ -97,7 +97,7 @@ fn Adapter(comptime side: Side) type {
             _ = ra;
             const self: *Self = @ptrCast(@alignCast(ctx));
             var n = self.native();
-            const ok = c.fxmem_stack_resize(&n, @intFromEnum(side), m.ptr, m.len, len);
+            const ok = c.fxmem_stack_resize(&n, @backingInt(side), m.ptr, m.len, len);
             self.sync(n);
             return ok != 0;
         }
@@ -109,7 +109,7 @@ fn Adapter(comptime side: Side) type {
             _ = ra;
             const self: *Self = @ptrCast(@alignCast(ctx));
             var n = self.native();
-            bridge.check(c.fxmem_stack_free(&n, @intFromEnum(side), m.ptr, m.len));
+            bridge.check(c.fxmem_stack_free(&n, @backingInt(side), m.ptr, m.len));
             self.sync(n);
         }
     };

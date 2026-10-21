@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: BSL-1.0
 const std = @import("std");
+const fx_meta = @import("fx_meta.zig");
 const Allocator = std.mem.Allocator;
 const Alignment = std.mem.Alignment;
 const layout = @import("layout.zig");
@@ -34,13 +35,13 @@ pub fn Tracking(comptime Tag: type) type {
     };
     return struct {
         const Self = @This();
-        pub const count = info.fields.len;
+        pub const count = fx_meta.enumFields(info).len;
         pub const tags: []const Tag = std.enums.values(Tag);
         child: Allocator,
         counters: [count]Counters = @splat(.{}),
         fn slotOf(tag: Tag) usize {
-            inline for (info.fields, 0..) |f, i| {
-                if (f.value == @intFromEnum(tag)) return i;
+            inline for (fx_meta.enumFields(info), 0..) |f, i| {
+                if (f.value == @backingInt(tag)) return i;
             }
             unreachable;
         }
@@ -82,7 +83,7 @@ pub fn Tracking(comptime Tag: type) type {
         }
         const name_width: usize = blk: {
             var widest: usize = "category".len;
-            for (info.fields) |field| widest = @max(widest, field.name.len);
+            for (fx_meta.enumFields(info)) |field| widest = @max(widest, field.name.len);
             break :blk widest + 2;
         };
 
@@ -119,7 +120,7 @@ pub fn Tracking(comptime Tag: type) type {
             try writeRight(w, "limit", 11);
             try w.writeByte('\n');
 
-            inline for (info.fields, 0..) |field, i| {
+            inline for (fx_meta.enumFields(info), 0..) |field, i| {
                 const category_stats = self.counters[i];
                 try writeLeft(w, field.name);
                 try writeSize(w, category_stats.live_bytes, 11);
@@ -127,7 +128,7 @@ pub fn Tracking(comptime Tag: type) type {
                 try writeSize(w, category_stats.total_bytes, 12);
 
                 var digits: [24]u8 = undefined;
-                try writeRight(w, std.fmt.bufPrint(&digits, "{d}", .{category_stats.live_count}) catch "?", 9);
+                try writeRight(w, std.mem.print(&digits, "{d}", .{category_stats.live_count}) catch "?", 9);
 
                 if (category_stats.limit == 0) {
                     try writeRight(w, "-", 11);
@@ -146,7 +147,7 @@ pub fn Tracking(comptime Tag: type) type {
             try writeRight(w, "", 12);
             try writeSize(w, all.total_bytes, 12);
             var digits: [24]u8 = undefined;
-            try writeRight(w, std.fmt.bufPrint(&digits, "{d}", .{all.live_count}) catch "?", 9);
+            try writeRight(w, std.mem.print(&digits, "{d}", .{all.live_count}) catch "?", 9);
             try w.writeByte('\n');
 
             if (all.live_count != 0) {

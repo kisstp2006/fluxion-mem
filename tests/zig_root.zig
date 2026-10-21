@@ -188,7 +188,7 @@ test "every allocator here satisfies the interface it hands out" {
         for (items.items, 0..) |v, i| try testing.expectEqual(@as(u16, @intCast(i)), v);
 
         // A formatted string, which allocates an exact size.
-        const text = try std.fmt.allocPrint(a, "{d} items", .{items.items.len});
+        const text = try a.print("{d} items", .{items.items.len});
         try testing.expectEqualStrings("200 items", text);
 
         // And back, in the reverse order, which every one of them handles.

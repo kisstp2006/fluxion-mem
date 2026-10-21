@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: BSL-1.0
 const std = @import("std");
+const fx_meta = @import("fx_meta.zig");
 const testing = std.testing;
 const mem = @import("fluxion_mem");
 const layout = mem.layout;
@@ -225,15 +226,15 @@ test "the report says where the memory went" {
     const text = w.buffered();
 
     // Every category is named, whether or not it holds anything.
-    inline for (@typeInfo(Category).@"enum".fields) |field| {
-        try testing.expect(std.mem.indexOf(u8, text, field.name) != null);
+    inline for (fx_meta.enumFields(@typeInfo(Category).@"enum")) |field| {
+        try testing.expect(std.mem.find(u8, text, field.name) != null);
     }
     // The sizes are the readable kind.
-    try testing.expect(std.mem.indexOf(u8, text, "300.0 KiB") != null);
-    try testing.expect(std.mem.indexOf(u8, text, "64.0 KiB") != null);
-    try testing.expect(std.mem.indexOf(u8, text, "1.0 MiB") != null); // the limit
+    try testing.expect(std.mem.find(u8, text, "300.0 KiB") != null);
+    try testing.expect(std.mem.find(u8, text, "64.0 KiB") != null);
+    try testing.expect(std.mem.find(u8, text, "1.0 MiB") != null); // the limit
     // And the leak line, because two categories are still holding something.
-    try testing.expect(std.mem.indexOf(u8, text, "2 of 4 categories") != null);
+    try testing.expect(std.mem.find(u8, text, "2 of 4 categories") != null);
 }
 
 test "the report says nothing about leaks when there are none" {
@@ -245,7 +246,7 @@ test "the report says nothing about leaks when there are none" {
     var buf: [2048]u8 = undefined;
     var w = std.Io.Writer.fixed(&buf);
     try tracker.report(&w);
-    try testing.expect(std.mem.indexOf(u8, w.buffered(), "categories still hold") == null);
+    try testing.expect(std.mem.find(u8, w.buffered(), "categories still hold") == null);
 }
 
 test "an enum with explicit values still lines up" {

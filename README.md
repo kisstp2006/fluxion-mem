@@ -1,7 +1,7 @@
 # Fluxion Mem
 
 Allocators that know something about their memory that a general-purpose one
-cannot. For Zig 0.16. Six pieces that fit together:
+cannot. For Zig 0.17. Six pieces that fit together:
 
 | Module | What it is |
 | --- | --- |
@@ -299,7 +299,7 @@ zig build docs        # generate API documentation into zig-out/docs
 
 ## Requirements
 
-Zig 0.16.0. No dependencies, and nothing to link against.
+Zig 0.17.0. No dependencies, and nothing to link against.
 
 ## License
 

@@ -240,7 +240,7 @@ test "a level, and the frames inside it" {
 
         const visible = try frame.alloc(u32, 100 + i % 50);
         for (visible, 0..) |*id, n| id.* = @intCast(n);
-        const line = try std.fmt.allocPrint(frame, "frame {d}: {d} visible", .{ i, visible.len });
+        const line = try frame.print("frame {d}: {d} visible", .{ i, visible.len });
         try testing.expect(line.len > 0);
 
         // The level data is still there, and still correct.

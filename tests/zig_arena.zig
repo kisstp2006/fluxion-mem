@@ -218,7 +218,7 @@ test "an allocation in the middle can shrink but not grow" {
 }
 
 test "reset poisons what it takes back, in safe builds" {
-    if (!std.debug.runtime_safety) return error.SkipZigTest;
+    if (!@import("builtin").optimize.runtimeSafety()) return error.SkipZigTest;
 
     var backing: [256]u8 = undefined;
     var arena: Arena = .init(&backing);
@@ -271,7 +271,7 @@ test "it holds the types a caller actually allocates" {
     const text = try a.dupe(u8, "a copy that lives until the frame ends");
     try testing.expectEqualStrings("a copy that lives until the frame ends", text);
 
-    const formatted = try std.fmt.allocPrint(a, "{d} vertices", .{vertices.len});
+    const formatted = try a.print("{d} vertices", .{vertices.len});
     try testing.expectEqualStrings("64 vertices", formatted);
 }
 
@@ -288,7 +288,7 @@ test "a frame, several times over" {
         const visible = try a.alloc(u32, 200 + frame % 100);
         for (visible, 0..) |*id, i| id.* = @intCast(i);
 
-        const commands = try std.fmt.allocPrint(a, "draw {d} things", .{visible.len});
+        const commands = try a.print("draw {d} things", .{visible.len});
         try testing.expect(commands.len > 0);
     }
 
