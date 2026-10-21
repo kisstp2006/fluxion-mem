@@ -52,7 +52,7 @@ pub fn build(b: *std.Build) void {
     const wasm_mod = b.createModule(.{ .root_source_file = b.path("native/zig/root.zig"), .target = wasm, .optimize = .small });
     wasm_mod.addIncludePath(b.path("include"));
     wasm_mod.addIncludePath(b.path("native/freestanding"));
-    wasm_mod.addImport("c_api", cApi(b, wasm, .ReleaseSmall));
+    wasm_mod.addImport("c_api", cApi(b, wasm, .small));
     wasm_mod.addCSourceFile(.{ .file = b.path("native/freestanding/format.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
     wasm_mod.addCSourceFile(.{ .file = b.path("native/fluxion_mem.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror", "-DFXMEM_POISON=0" } });
     const wasm_check = b.addExecutable(.{ .name = "fluxion-mem-wasm-check", .root_module = b.createModule(.{
