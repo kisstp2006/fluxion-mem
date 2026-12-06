@@ -18,7 +18,7 @@
         "src",
         "UnitTests",
         "tests",
-        "tools",
+        "Tools",
         "web",
         "LICENSE",
         "README.md",

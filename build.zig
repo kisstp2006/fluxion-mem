@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BSL-1.0
 
 const std = @import("std");
-const Platform = @import("tools/platform.zig").Platform;
+const Platform = @import("Tools/platform.zig").Platform;
 
 pub fn build(b: *std.Build) void {
     const target = Platform.target(b);
@@ -64,7 +64,7 @@ pub fn build(b: *std.Build) void {
     bench_lib.addImport("c_api", cApi(b, target, bench_optimize));
     bench_lib.addCSourceFile(.{ .file = b.path("Code/Foundation/Memory/Implementation/fluxion_mem.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror", b.fmt("-DFX_MEM_POISON={d}", .{@intFromBool(bench_optimize == .safe)}) } });
     const bench = b.addExecutable(.{ .name = "fluxion-mem-bench", .root_module = b.createModule(.{
-        .root_source_file = b.path("bench/bench.zig"),
+        .root_source_file = b.path("Tools/Bench/bench.zig"),
         .target = target,
         .optimize = bench_optimize,
         .imports = &.{.{ .name = "fluxion_mem", .module = bench_lib }},
@@ -179,7 +179,7 @@ fn addNative(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.lang
     const native = b.step("native", "Build native libraries or a WebAssembly module and static archive");
     native.dependOn(&install.step);
     native.dependOn(&install_static.step);
-    @import("tools/platform.zig").installRuntime(b, binary, native);
+    @import("Tools/platform.zig").installRuntime(b, binary, native);
     b.getInstallStep().dependOn(&install.step);
     b.getInstallStep().dependOn(&install_static.step);
     if (wasm) {
@@ -209,7 +209,7 @@ fn addNative(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.lang
     const python = b.option([]const u8, "python", "Python executable for browser compiler discovery") orelse "python3";
     const emcc = b.option([]const u8, "emcc", "Emscripten compiler (defaults to PATH or the .NET wasm-tools workload)");
     const browser = b.addSystemCommand(&.{python});
-    browser.addFileArg2(b.path("tools/build_browser.py"), .{});
+    browser.addFileArg2(b.path("Tools/build_browser.py"), .{});
     browser.addArgs(&.{ "--dotnet", dotnet });
     if (emcc) |path| browser.addArgs(&.{ "--emcc", path });
     browser.addArg("--source");
@@ -224,7 +224,7 @@ fn addNative(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.lang
     const browser_object = browser.addOutputFileArg2("fluxion_mem.o", .{});
     b.step("browser-native", "Build the C object for .NET browser-wasm with Emscripten, driven by Zig").dependOn(&b.addInstallFile(browser_object, "browser-wasm/fluxion_mem.o").step);
     const cpp = b.addSystemCommand(&.{python});
-    cpp.addFileArg2(b.path("tools/build_browser.py"), .{});
+    cpp.addFileArg2(b.path("Tools/build_browser.py"), .{});
     cpp.addArgs(&.{ "--dotnet", dotnet });
     if (emcc) |path| cpp.addArgs(&.{ "--emcc", path });
     cpp.addArg("--source");

@@ -294,12 +294,13 @@ the report at the end.
 | Where | What |
 | --- | --- |
 | `Code/Foundation/Memory/` | The public C headers (`fluxion_mem.h`, `fluxion_mem_layout.h`) and the C++ wrapper. |
-| `Code/Foundation/Memory/Implementation/` | The C core, and what it takes from a C library where there is none (`freestanding/`). |
+| `Code/Foundation/Memory/Implementation/` | The C core, and the formatted text it takes from a C library where there is none (`freestanding/`); the other headers it needs there come from fluxion-foundation. |
 | `Code/Foundation/Memory/Platform/Web/` | The allocator the WebAssembly build exports. |
 | `Code/Foundation/Memory/C3/` | The C3 module. |
 | `Code/Foundation/Memory/Managed/` | The C# binding (`Fluxion.Mem`). |
 | `UnitTests/FoundationTest/Memory/` | The C, C++, WebAssembly, C3 and C# tests. |
 | `src/`, `tests/` | The Zig API over the C core, and its tests. |
+| `Tools/` | The build's helper scripts and generators, and the benchmark (`Tools/Bench/`, `zig build bench`). |
 
 ## From C3
 
