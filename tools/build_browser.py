@@ -43,13 +43,13 @@ def main():
     parser.add_argument('--dotnet', default='dotnet')
     parser.add_argument('--emcc')
     parser.add_argument('--source', required=True)
-    parser.add_argument('--include', required=True)
+    parser.add_argument('--include', action='append', required=True)
     parser.add_argument('--output', required=True)
     parser.add_argument('--cpp-test')
     parser.add_argument('--fixture')
     options = parser.parse_args()
     compiler, environment = toolchain(options.dotnet, options.emcc)
-    args = ['-O2', '-ffp-contract=off', '-I', options.include]
+    args = ['-O2', '-ffp-contract=off'] + [f'-I{path}' for path in options.include]
     if options.cpp_test:
         obj = str(Path(options.output).with_suffix('.native.o'))
         subprocess.run(compiler + args + ['-std=c11', '-c', options.source, '-o', obj], env=environment, check=True)

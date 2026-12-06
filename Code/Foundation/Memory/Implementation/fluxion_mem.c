@@ -16,13 +16,6 @@ static void poison(void *p, size_t n, int byte) {
         memset(p, byte, n);
 }
 static size_t maximum(size_t a, size_t b) { return a > b ? a : b; }
-/* The free list's walks, each made in two calls (with a finger and without):
-   one copy apiece, specialised, rather than a call on the hot path. */
-#if defined(__GNUC__) || defined(__clang__)
-#define FXMEM_INLINE inline __attribute__((always_inline))
-#else
-#define FXMEM_INLINE inline
-#endif
 static int add(size_t a, size_t b, size_t *out) {
     if (b > SIZE_MAX - a)
         return 0;
@@ -268,8 +261,10 @@ int32_t fxmem_free_list_verify(const fxmem_free_list *s) {
 /* The finger: a free block of the list to start a walk from instead of the
    first one, the last block a call touched - NULL, or kept exact by every
    call that changes the list. It moves no block: what any call returns, and
-   the list it leaves, are the same with or without it. */
-static FXMEM_INLINE void *free_list_alloc(fxmem_free_list *s, size_t n, size_t a, fxmem_node **finger) {
+   the list it leaves, are the same with or without it. Each walk is made in
+   two calls (with a finger and without): one copy apiece, specialised, rather
+   than a call on the hot path. */
+static FX_ALWAYS_INLINE void *free_list_alloc(fxmem_free_list *s, size_t n, size_t a, fxmem_node **finger) {
     size_t want;
     if (!fxmem_valid_alignment(a) || !block_for(n, &want))
         return NULL;
@@ -321,7 +316,7 @@ void *fxmem_free_list_alloc_near(fxmem_free_list *s, size_t n, size_t a, fxmem_n
 }
 /* The free blocks either side of address: the walk from the finger when that
    is before it, else from the first. */
-static FXMEM_INLINE void neighbours(const fxmem_free_list *s, uintptr_t address, fxmem_node **finger,
+static FX_ALWAYS_INLINE void neighbours(const fxmem_free_list *s, uintptr_t address, fxmem_node **finger,
                        fxmem_node **prev_out, fxmem_node **next_out) {
     fxmem_node *prev = NULL, *next = s->first;
     if (finger && *finger && (uintptr_t)*finger < address) {
@@ -335,7 +330,7 @@ static FXMEM_INLINE void neighbours(const fxmem_free_list *s, uintptr_t address,
     *prev_out = prev;
     *next_out = next;
 }
-static FXMEM_INLINE int release_block(fxmem_free_list *s, uintptr_t address, size_t size,
+static FX_ALWAYS_INLINE int release_block(fxmem_free_list *s, uintptr_t address, size_t size,
                          fxmem_node **finger) {
     if (!fxmem_is_aligned(address, GRAN) || size < MIN_BLOCK || !fxmem_is_aligned(size, GRAN) ||
         size > s->used || !fxmem_owns_slice(s->buffer, s->capacity, (void *)address, size))
@@ -375,7 +370,7 @@ int32_t fxmem_free_list_free_near(fxmem_free_list *s, void *p, size_t n, fxmem_n
     size_t size;
     return block_for(n, &size) && release_block(s, (uintptr_t)p, size, finger);
 }
-static FXMEM_INLINE int32_t free_list_resize(fxmem_free_list *s, void *p, size_t old_len, size_t new_len,
+static FX_ALWAYS_INLINE int32_t free_list_resize(fxmem_free_list *s, void *p, size_t old_len, size_t new_len,
                                 fxmem_node **finger) {
     size_t old, n;
     if (!block_for(old_len, &old) || !block_for(new_len, &n) ||
