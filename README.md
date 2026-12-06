@@ -289,10 +289,44 @@ mark, the two ends of the stack drawn as they fill, two thousand turns of pool
 churn, a region fragmenting until it refuses an allocation it has room for, and
 the report at the end.
 
+## Layout
+
+| Where | What |
+| --- | --- |
+| `Code/Foundation/Memory/` | The public C headers (`fluxion_mem.h`, `fluxion_mem_layout.h`) and the C++ wrapper. |
+| `Code/Foundation/Memory/Implementation/` | The C core, and what it takes from a C library where there is none (`freestanding/`). |
+| `Code/Foundation/Memory/Platform/Web/` | The allocator the WebAssembly build exports. |
+| `Code/Foundation/Memory/C3/` | The C3 module. |
+| `Code/Foundation/Memory/Managed/` | The C# binding (`Fluxion.Mem`). |
+| `UnitTests/FoundationTest/Memory/` | The C, C++, WebAssembly, C3 and C# tests. |
+| `src/`, `tests/` | The Zig API over the C core, and its tests. |
+
+## From C3
+
+The C3 module is `Code/Foundation/Memory/C3/fluxion_mem.c3`,
+`module fluxion::foundation::mem`, over the C core in
+`Code/Foundation/Memory/fluxion_mem.h`; link it against the static library that
+`zig build native` builds (`fluxion_mem_static`). Each allocator is a struct
+over the caller's memory, a block is the slice it handed out, and running out
+is `mem::OUT_OF_MEMORY`. A `mem::Resource` is the core-owned kind, with a
+parent and tracking:
+
+```c3
+import fluxion::mem;
+
+char[4096] backing;
+mem::Arena arena;
+arena.init(&backing);
+char[] block = arena.alloc(256)!;
+block = arena.resize(block, 512)!;
+arena.reset();
+```
+
 ## Build
 
 ```bash
 zig build test        # run the test suite
+zig build test-c3 -Dc3c=path/to/c3c   # the C3 module, against the static library
 zig build example     # build and run the demo tour
 zig build docs        # generate API documentation into zig-out/docs
 zig build bench       # time every allocator (-- --out mem.json writes fluxion-bench-v1)

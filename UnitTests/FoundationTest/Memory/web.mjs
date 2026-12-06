@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSL-1.0
-import {loadMem} from '../web/fluxion_mem.mjs';
+import {loadMem} from '../../../web/fluxion_mem.mjs';
 export async function testMemWasm(bytes){
  const lib=await loadMem(bytes),c=lib.exports;let checks=0;
  const require=x=>{checks++;if(!x)throw new Error('Mem WASM assertion '+checks);};

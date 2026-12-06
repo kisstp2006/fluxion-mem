@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BSL-1.0
 // What the library takes from <stdio.h> where there is no C library -
 // wasm32-freestanding, a browser build: formatted text, which
-// native/freestanding/format.c supplies there.
+// Implementation/freestanding/format.c supplies there.
 #ifndef FXMEM_FREESTANDING_STDIO_H
 #define FXMEM_FREESTANDING_STDIO_H
 #include <stdarg.h>

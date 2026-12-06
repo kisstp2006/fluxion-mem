@@ -1,4 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk.WebAssembly">
+  <!-- What a project under Managed/ gets from its Directory.Build.targets. -->
+  <Import Project="../../../../Code/Foundation/Memory/Managed/Directory.Build.targets" />
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework><RuntimeIdentifier>browser-wasm</RuntimeIdentifier>
     <OutputType>Exe</OutputType><ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable>
@@ -8,6 +10,6 @@
   <ItemGroup>
     <Compile Include="../Fluxion.Mem.Tests/Program.cs" Link="Program.cs" />
     <Content Update="wwwroot/**" CopyToOutputDirectory="PreserveNewest" />
-    <ProjectReference Include="../Fluxion.Mem/Fluxion.Mem.csproj" />
+    <ProjectReference Include="../../../../Code/Foundation/Memory/Managed/Fluxion.Mem/Fluxion.Mem.csproj" />
   </ItemGroup>
 </Project>

@@ -8,11 +8,11 @@
     <PackageId>Fluxion.Mem</PackageId>
     <Version>0.1.0</Version>
     <Description>C# API for the Fluxion Mem C implementation, built with Zig.</Description>
-    <FluxionMemRuntimeDir Condition="'$(FluxionMemRuntimeDir)' == ''">$(MSBuildThisFileDirectory)../../zig-out/runtimes</FluxionMemRuntimeDir>
-    <FluxionMemBrowserObject Condition="'$(FluxionMemBrowserObject)' == ''">$(MSBuildThisFileDirectory)../../zig-out/browser-wasm/fluxion_mem.o</FluxionMemBrowserObject>
+    <FluxionMemRuntimeDir Condition="'$(FluxionMemRuntimeDir)' == ''">$(MSBuildThisFileDirectory)../../../../../zig-out/runtimes</FluxionMemRuntimeDir>
+    <FluxionMemBrowserObject Condition="'$(FluxionMemBrowserObject)' == ''">$(MSBuildThisFileDirectory)../../../../../zig-out/browser-wasm/fluxion_mem.o</FluxionMemBrowserObject>
     <FluxionMemNativeDir Condition="'$(FluxionMemNativeDir)' == '' and '$(RuntimeIdentifier)' != '' and Exists('$(FluxionMemRuntimeDir)/$(RuntimeIdentifier)/native')">$(FluxionMemRuntimeDir)/$(RuntimeIdentifier)/native</FluxionMemNativeDir>
-    <FluxionMemNativeDir Condition="'$(FluxionMemNativeDir)' == '' and '$(OS)' == 'Windows_NT'">$(MSBuildThisFileDirectory)../../zig-out/bin</FluxionMemNativeDir>
-    <FluxionMemNativeDir Condition="'$(FluxionMemNativeDir)' == ''">$(MSBuildThisFileDirectory)../../zig-out/lib</FluxionMemNativeDir>
+    <FluxionMemNativeDir Condition="'$(FluxionMemNativeDir)' == '' and '$(OS)' == 'Windows_NT'">$(MSBuildThisFileDirectory)../../../../../zig-out/bin</FluxionMemNativeDir>
+    <FluxionMemNativeDir Condition="'$(FluxionMemNativeDir)' == ''">$(MSBuildThisFileDirectory)../../../../../zig-out/lib</FluxionMemNativeDir>
   </PropertyGroup>
   <ItemGroup>
     <None Condition="'$(RuntimeIdentifier)' != 'browser-wasm' and '$(TargetPlatformIdentifier)' != 'android'" Include="$(FluxionMemNativeDir)/*fluxion_mem.so;$(FluxionMemNativeDir)/*fluxion_mem.dylib;$(FluxionMemNativeDir)/*fluxion_mem.dll"
