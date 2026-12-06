@@ -62,7 +62,7 @@ pub fn build(b: *std.Build) void {
     bench_lib.addIncludePath(b.path("Code/Foundation/Memory"));
     useFoundation(b, bench_lib);
     bench_lib.addImport("c_api", cApi(b, target, bench_optimize));
-    bench_lib.addCSourceFile(.{ .file = b.path("Code/Foundation/Memory/Implementation/fluxion_mem.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror", b.fmt("-DFXMEM_POISON={d}", .{@intFromBool(bench_optimize == .safe)}) } });
+    bench_lib.addCSourceFile(.{ .file = b.path("Code/Foundation/Memory/Implementation/fluxion_mem.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror", b.fmt("-DFX_MEM_POISON={d}", .{@intFromBool(bench_optimize == .safe)}) } });
     const bench = b.addExecutable(.{ .name = "fluxion-mem-bench", .root_module = b.createModule(.{
         .root_source_file = b.path("bench/bench.zig"),
         .target = target,
@@ -84,7 +84,7 @@ pub fn build(b: *std.Build) void {
     wasm_mod.addIncludePath(b.dependency("fluxion_foundation", .{}).path("Code/Foundation/Basics/freestanding"));
     wasm_mod.addImport("c_api", cApi(b, wasm, .small));
     wasm_mod.addCSourceFile(.{ .file = b.path("Code/Foundation/Memory/Implementation/freestanding/format.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
-    wasm_mod.addCSourceFile(.{ .file = b.path("Code/Foundation/Memory/Implementation/fluxion_mem.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror", "-DFXMEM_POISON=0" } });
+    wasm_mod.addCSourceFile(.{ .file = b.path("Code/Foundation/Memory/Implementation/fluxion_mem.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror", "-DFX_MEM_POISON=0" } });
     const wasm_check = b.addExecutable(.{ .name = "fluxion-mem-wasm-check", .root_module = b.createModule(.{
         .root_source_file = b.path("tests/wasm_check.zig"),
         .target = wasm,
@@ -117,7 +117,7 @@ fn cApi(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.lang.Opti
 /// runs. Zig puts these flags after its own -O0, so -O2 wins; debug info and
 /// the sanitizer stay as the mode has them.
 fn coreFlags(b: *std.Build, optimize: std.lang.Optimize, shared: bool) []const []const u8 {
-    const poison = b.fmt("-DFXMEM_POISON={d}", .{@intFromBool(optimize == .debug or optimize == .safe)});
+    const poison = b.fmt("-DFX_MEM_POISON={d}", .{@intFromBool(optimize == .debug or optimize == .safe)});
     const debug = optimize == .debug;
     if (shared) return if (debug)
         b.allocator.dupe([]const u8, &.{ "-std=c11", "-Wall", "-Wextra", "-Werror", poison, "-DFX_MEM_SHARED", "-DFX_MEM_BUILD", "-O2" }) catch @panic("out of memory")
@@ -163,9 +163,9 @@ fn addNative(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.lang
             const end = std.mem.findScalar(u8, signature, '(') orelse continue;
             var start = end;
             while (start > 0 and (std.ascii.isAlphanumeric(signature[start - 1]) or signature[start - 1] == '_')) start -= 1;
-            if (std.mem.startsWith(u8, signature[start..end], "fxmem_")) symbols.append(b.allocator, signature[start..end]) catch @panic("out of memory");
+            if (std.mem.startsWith(u8, signature[start..end], "fx_mem_")) symbols.append(b.allocator, signature[start..end]) catch @panic("out of memory");
         }
-        symbols.appendSlice(b.allocator, &.{ "fxmem_web_alloc", "fxmem_web_free" }) catch @panic("out of memory");
+        symbols.appendSlice(b.allocator, &.{ "fx_mem_web_alloc", "fx_mem_web_free" }) catch @panic("out of memory");
         binary.root_module.export_symbol_names = symbols.toOwnedSlice(b.allocator) catch @panic("out of memory");
         binary.root_module.addCSourceFile(.{ .file = b.path("Code/Foundation/Memory/Platform/Web/web.c"), .flags = &.{"-std=c11"} });
     }
@@ -195,7 +195,7 @@ fn addNative(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.lang
         const m = b.createModule(.{ .target = target, .optimize = optimize, .link_libc = true, .link_libcpp = i == 1 });
         m.addIncludePath(b.path("Code/Foundation/Memory"));
         useFoundation(b, m);
-        m.addCSourceFile(.{ .file = b.path(b.fmt("UnitTests/FoundationTest/Memory/{s}", .{file})), .flags = if (i == 0) &.{ "-std=c11", "-Wall", "-Wextra", "-Werror", b.fmt("-DFXMEM_POISON={d}", .{@intFromBool(optimize == .debug or optimize == .safe)}) } else &.{ "-std=c++20", "-Wall", "-Wextra", "-Werror", b.fmt("-DFXMEM_POISON={d}", .{@intFromBool(optimize == .debug or optimize == .safe)}) } });
+        m.addCSourceFile(.{ .file = b.path(b.fmt("UnitTests/FoundationTest/Memory/{s}", .{file})), .flags = if (i == 0) &.{ "-std=c11", "-Wall", "-Wextra", "-Werror", b.fmt("-DFX_MEM_POISON={d}", .{@intFromBool(optimize == .debug or optimize == .safe)}) } else &.{ "-std=c++20", "-Wall", "-Wextra", "-Werror", b.fmt("-DFX_MEM_POISON={d}", .{@intFromBool(optimize == .debug or optimize == .safe)}) } });
         m.linkLibrary(static);
 
         const exe = b.addExecutable(.{ .name = if (i == 0) "mem-c-tests" else "mem-cpp-tests", .root_module = m });

@@ -9,10 +9,10 @@ const Self = @This();
 buffer: []u8,
 used: usize = 0,
 high_water: usize = 0,
-fn native(self: *const Self) c.fxmem_arena {
+fn native(self: *const Self) c.fx_mem_arena {
     return .{ .buffer = self.buffer.ptr, .capacity = self.buffer.len, .used = self.used, .high_water = self.high_water };
 }
-fn sync(self: *Self, value: c.fxmem_arena) void {
+fn sync(self: *Self, value: c.fx_mem_arena) void {
     self.used = value.used;
     self.high_water = value.high_water;
 }
@@ -41,7 +41,7 @@ pub fn mark(self: *const Self) Mark {
 }
 pub fn restore(self: *Self, m: Mark) void {
     var n = self.native();
-    c.fxmem_arena_restore(&n, @backingInt(m));
+    c.fx_mem_arena_restore(&n, @backingInt(m));
     self.sync(n);
 }
 pub fn reset(self: *Self) void {
@@ -59,7 +59,7 @@ pub fn scope(self: *Self) Scope {
 }
 pub fn isLastAllocation(self: *const Self, memory: []const u8) bool {
     const n = self.native();
-    return c.fxmem_arena_is_last(&n, memory.ptr, memory.len) != 0;
+    return c.fx_mem_arena_is_last(&n, memory.ptr, memory.len) != 0;
 }
 pub fn allocator(self: *Self) Allocator {
     return .{ .ptr = self, .vtable = &Adapter.table };
@@ -70,7 +70,7 @@ const Adapter = struct {
         _ = ra;
         const self: *Self = @ptrCast(@alignCast(ctx));
         var n = self.native();
-        const p = c.fxmem_arena_alloc(&n, len, a.toByteUnits());
+        const p = c.fx_mem_arena_alloc(&n, len, a.toByteUnits());
         self.sync(n);
         return @ptrCast(p);
     }
@@ -79,7 +79,7 @@ const Adapter = struct {
         _ = ra;
         const self: *Self = @ptrCast(@alignCast(ctx));
         var n = self.native();
-        const ok = c.fxmem_arena_resize(&n, m.ptr, m.len, len);
+        const ok = c.fx_mem_arena_resize(&n, m.ptr, m.len, len);
         self.sync(n);
         return ok != 0;
     }
@@ -91,7 +91,7 @@ const Adapter = struct {
         _ = ra;
         const self: *Self = @ptrCast(@alignCast(ctx));
         var n = self.native();
-        bridge.check(c.fxmem_arena_free(&n, m.ptr, m.len));
+        bridge.check(c.fx_mem_arena_free(&n, m.ptr, m.len));
         self.sync(n);
     }
 };

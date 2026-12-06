@@ -32,11 +32,11 @@ export async function loadMem(source, imports = {}) {
         exports: api,
         allocate(length) {
             if (!Number.isInteger(length) || length < 0 || length > 0x7fffffff) throw new RangeError('Invalid allocation size');
-            const pointer = api.fxmem_web_alloc(length);
+            const pointer = api.fx_mem_web_alloc(length);
             if (!pointer) throw new RangeError('WASM allocation failed');
             return pointer;
         },
-        free(pointer) { api.fxmem_web_free(pointer); },
+        free(pointer) { api.fx_mem_web_free(pointer); },
         memory() { return new Uint8Array(api.memory.buffer); },
     };
 }

@@ -45,7 +45,7 @@ pub fn Tracking(comptime Tag: type) type {
             }
             unreachable;
         }
-        fn native(self: *const Self) c.fxmem_tracking {
+        fn native(self: *const Self) c.fx_mem_tracking {
             return .{ .child = bridge.child(&self.child), .counters = @ptrCast(@constCast(&self.counters)), .count = count };
         }
         pub fn init(child: Allocator) Self {
@@ -56,7 +56,7 @@ pub fn Tracking(comptime Tag: type) type {
         }
         pub fn setLimit(self: *Self, tag: Tag, n: usize) void {
             var state = self.native();
-            bridge.check(c.fxmem_tracking_set_limit(&state, slotOf(tag), n));
+            bridge.check(c.fx_mem_tracking_set_limit(&state, slotOf(tag), n));
         }
         pub fn limitOf(self: *const Self, tag: Tag) usize {
             return self.counters[slotOf(tag)].limit;
@@ -67,19 +67,19 @@ pub fn Tracking(comptime Tag: type) type {
         pub fn totals(self: *const Self) Counters {
             const n = self.native();
             var result: Counters = undefined;
-            c.fxmem_tracking_totals(@ptrCast(&result), &n);
+            c.fx_mem_tracking_totals(@ptrCast(&result), &n);
             return result;
         }
         pub fn leakCount(self: *const Self) usize {
             const n = self.native();
-            return c.fxmem_tracking_leak_count(&n);
+            return c.fx_mem_tracking_leak_count(&n);
         }
         pub fn leaked(self: *const Self) bool {
             return self.leakCount() != 0;
         }
         pub fn resetCounters(self: *Self) void {
             var n = self.native();
-            bridge.check(c.fxmem_tracking_reset(&n));
+            bridge.check(c.fx_mem_tracking_reset(&n));
         }
         const name_width: usize = blk: {
             var widest: usize = "category".len;
@@ -171,7 +171,7 @@ pub fn Tracking(comptime Tag: type) type {
         // The allocators
         // -----------------------------------------------------------------
 
-        // The C's fxmem_tracking_alloc/resize/remap/free, step for step, on
+        // The C's fx_mem_tracking_alloc/resize/remap/free, step for step, on
         // the same counters: here, so that a call is one indirect call to the
         // child rather than three (through the C and back out of it).
         fn budget(counters: *const Counters, extra: usize) bool {

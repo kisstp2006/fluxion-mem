@@ -84,9 +84,9 @@ fn void pool() @test
 }
 
 // A child for a Tracking: a free list's calls.
-fn void* child_alloc(void* list, usz tag, usz size, usz alignment, uptr ra) => mem::fxmem_free_list_alloc(list, size, alignment);
-fn int child_resize(void* list, usz tag, void* p, usz old, usz alignment, usz size, uptr ra) => mem::fxmem_free_list_resize(list, p, old, size);
-fn void child_free(void* list, usz tag, void* p, usz size, usz alignment, uptr ra) => (void)mem::fxmem_free_list_free(list, p, size);
+fn void* child_alloc(void* list, usz tag, usz size, usz alignment, uptr ra) => mem::fx_mem_free_list_alloc(list, size, alignment);
+fn int child_resize(void* list, usz tag, void* p, usz old, usz alignment, usz size, uptr ra) => mem::fx_mem_free_list_resize(list, p, old, size);
+fn void child_free(void* list, usz tag, void* p, usz size, usz alignment, uptr ra) => (void)mem::fx_mem_free_list_free(list, p, size);
 
 fn void tracking() @test
 {

@@ -29,7 +29,7 @@ internal sealed class ResourceHandle : SafeHandleZeroOrMinusOneIsInvalid
     internal ResourceHandle(nint value, ResourceLease? parent) : base(true) { SetHandle(value); Parent = parent; }
     protected override bool ReleaseHandle()
     {
-        lock (NativeGate.Sync) { Native.fxmem_resource_release(handle); Parent?.Dispose(); Parent = null; return true; }
+        lock (NativeGate.Sync) { Native.fx_mem_resource_release(handle); Parent?.Dispose(); Parent = null; return true; }
     }
 }
 // Persistent leases are owned by finalizable SafeHandles; temporary ones use using.
@@ -67,8 +67,8 @@ internal sealed class AllocationHandle : SafeHandleZeroOrMinusOneIsInvalid
     {
         lock (NativeGate.Sync)
         {
-            if (PoolIndex is uint index) Native.fxmem_resource_pool_destroy(Owner.Pointer, index);
-            else Native.fxmem_resource_free(Owner.Pointer, Tag, handle, Length, Alignment);
+            if (PoolIndex is uint index) Native.fx_mem_resource_pool_destroy(Owner.Pointer, index);
+            else Native.fx_mem_resource_free(Owner.Pointer, Tag, handle, Length, Alignment);
             Owner.Dispose(); return true;
         }
     }
@@ -124,8 +124,8 @@ public sealed class NativeBlock : IDisposable
             if (Handle.PoolIndex.HasValue) throw new InvalidOperationException("A pool slot has a fixed size.");
             if (Handle.Accesses != 0) throw new InvalidOperationException("Dispose active span accesses before resizing.");
             nint pointer = Handle.DangerousGetHandle();
-            nint result = allowRemap ? Native.fxmem_resource_remap(Handle.Owner.Pointer, Handle.Tag, pointer, Handle.Length, Handle.Alignment, bytes)
-                : Native.fxmem_resource_resize(Handle.Owner.Pointer, Handle.Tag, pointer, Handle.Length, Handle.Alignment, bytes) != 0 ? pointer : 0;
+            nint result = allowRemap ? Native.fx_mem_resource_remap(Handle.Owner.Pointer, Handle.Tag, pointer, Handle.Length, Handle.Alignment, bytes)
+                : Native.fx_mem_resource_resize(Handle.Owner.Pointer, Handle.Tag, pointer, Handle.Length, Handle.Alignment, bytes) != 0 ? pointer : 0;
             if (result == 0) return false;
             Handle.Remapped(result, bytes); return true;
         }
@@ -149,7 +149,7 @@ public sealed class Allocator
             AllocationHandle? allocation = null;
             try
             {
-                pointer = Native.fxmem_resource_alloc(lease.Pointer, Tag, bytes, alignment);
+                pointer = Native.fx_mem_resource_alloc(lease.Pointer, Tag, bytes, alignment);
                 if (pointer == 0) { lease.Dispose(); return null; }
                 allocation = new AllocationHandle(pointer, bytes, alignment, Tag, lease);
                 return new NativeBlock(allocation);
@@ -157,7 +157,7 @@ public sealed class Allocator
             catch
             {
                 if (allocation is not null) allocation.Dispose();
-                else { if (pointer != 0) Native.fxmem_resource_free(lease.Pointer, Tag, pointer, bytes, alignment); lease.Dispose(); }
+                else { if (pointer != 0) Native.fx_mem_resource_free(lease.Pointer, Tag, pointer, bytes, alignment); lease.Dispose(); }
                 throw;
             }
         }
@@ -174,11 +174,11 @@ public abstract class Resource : IDisposable
             nint value = 0;
             try
             {
-                value = Native.fxmem_resource_create(kind, capacity, valueSize, alignment, lease?.Pointer ?? 0, parent?.Tag ?? 0);
+                value = Native.fx_mem_resource_create(kind, capacity, valueSize, alignment, lease?.Pointer ?? 0, parent?.Tag ?? 0);
                 if (value == 0) throw new OutOfMemoryException();
                 Handle = new ResourceHandle(value, lease);
             }
-            catch { if (value != 0) Native.fxmem_resource_release(value); lease?.Dispose(); throw; }
+            catch { if (value != 0) Native.fx_mem_resource_release(value); lease?.Dispose(); throw; }
         }
     }
     internal ResourceLease Use() => new(Handle);
@@ -187,23 +187,23 @@ public abstract class Resource : IDisposable
         ObjectDisposedException.ThrowIf(Handle.Disposed, this);
         if (Handle.ActiveLeases != 0) throw new InvalidOperationException("Dispose outstanding blocks and child allocators before reclaiming memory.");
     }
-    public unsafe Info Info { get { lock (NativeGate.Sync) { using var use = Use(); Info value; Native.fxmem_resource_info(&value, use.Pointer); return value; } } }
+    public unsafe Info Info { get { lock (NativeGate.Sync) { using var use = Use(); Info value; Native.fx_mem_resource_info(&value, use.Pointer); return value; } } }
     internal static nint BlockPointer(NativeBlock block)
     {
         ObjectDisposedException.ThrowIf(block.Handle.Disposed, block);
         return block.Handle.DangerousGetHandle();
     }
-    public bool Owns(NativeBlock block) { lock (NativeGate.Sync) { using var use = Use(); return Native.fxmem_resource_owns(use.Pointer, BlockPointer(block), block.Handle.Length) != 0; } }
+    public bool Owns(NativeBlock block) { lock (NativeGate.Sync) { using var use = Use(); return Native.fx_mem_resource_owns(use.Pointer, BlockPointer(block), block.Handle.Length) != 0; } }
     public nuint Capacity => Info.Capacity;
     public nuint Used => Info.Used;
     public nuint HighWater => Info.HighWater;
     public nuint Remaining => Info.Remaining;
     internal void ResetCore(nuint tag)
     {
-        lock (NativeGate.Sync) { CanReclaim(); using var use = Use(); if (Native.fxmem_resource_reset(use.Pointer, tag) == 0) throw new InvalidOperationException("Live tracking counters cannot be reset."); }
+        lock (NativeGate.Sync) { CanReclaim(); using var use = Use(); if (Native.fx_mem_resource_reset(use.Pointer, tag) == 0) throw new InvalidOperationException("Live tracking counters cannot be reset."); }
     }
-    internal nuint MarkCore(nuint tag) { lock (NativeGate.Sync) { using var use = Use(); return Native.fxmem_resource_mark(use.Pointer, tag); } }
-    internal void RestoreCore(nuint tag, nuint mark) { lock (NativeGate.Sync) { CanReclaim(); using var use = Use(); if (Native.fxmem_resource_restore(use.Pointer, tag, mark) == 0) throw new InvalidOperationException(); } }
+    internal nuint MarkCore(nuint tag) { lock (NativeGate.Sync) { using var use = Use(); return Native.fx_mem_resource_mark(use.Pointer, tag); } }
+    internal void RestoreCore(nuint tag, nuint mark) { lock (NativeGate.Sync) { CanReclaim(); using var use = Use(); if (Native.fx_mem_resource_restore(use.Pointer, tag, mark) == 0) throw new InvalidOperationException(); } }
     public void Dispose() { lock (NativeGate.Sync) { Handle.Disposed = true; Handle.Dispose(); } }
 }
 public sealed class Arena : Resource
@@ -214,7 +214,7 @@ public sealed class Arena : Resource
     public nuint Mark() => MarkCore(0);
     public void Restore(nuint mark) => RestoreCore(0, mark);
     public MemoryScope Scope() => new(this, 0);
-    public bool IsLastAllocation(NativeBlock block) { lock (NativeGate.Sync) { using var use = Use(); return Native.fxmem_resource_is_last(use.Pointer, BlockPointer(block), block.Handle.Length) != 0; } }
+    public bool IsLastAllocation(NativeBlock block) { lock (NativeGate.Sync) { using var use = Use(); return Native.fx_mem_resource_is_last(use.Pointer, BlockPointer(block), block.Handle.Length) != 0; } }
 }
 public sealed class Stack : Resource
 {
@@ -228,7 +228,7 @@ public sealed class Stack : Resource
     public nuint Mark(Side side) => MarkCore(CheckedSide(side));
     public void Restore(Side side, nuint mark) => RestoreCore(CheckedSide(side), mark);
     public MemoryScope Scope(Side side) => new(this, CheckedSide(side));
-    public Side? SideOf(NativeBlock block) { lock (NativeGate.Sync) { using var use = Use(); int side = Native.fxmem_resource_side_of(use.Pointer, BlockPointer(block), block.Handle.Length); return side < 0 ? null : (Side)side; } }
+    public Side? SideOf(NativeBlock block) { lock (NativeGate.Sync) { using var use = Use(); int side = Native.fx_mem_resource_side_of(use.Pointer, BlockPointer(block), block.Handle.Length); return side < 0 ? null : (Side)side; } }
 }
 public sealed class FreeList : Resource
 {
@@ -237,7 +237,7 @@ public sealed class FreeList : Resource
     public nuint FreeBytes => Info.Remaining;
     public nuint LargestFree => Info.LargestFree;
     public nuint BlockCount => Info.BlockCount;
-    public bool Verify() { lock (NativeGate.Sync) { using var use = Use(); return Native.fxmem_resource_verify(use.Pointer) != 0; } }
+    public bool Verify() { lock (NativeGate.Sync) { using var use = Use(); return Native.fx_mem_resource_verify(use.Pointer) != 0; } }
     public void Reset() => ResetCore(0);
     public override string ToString() { var i = Info; return $"{Memory.Size(i.Used)} of {Memory.Size(i.Capacity)} used, {i.BlockCount} free blocks, largest {Memory.Size(i.LargestFree)}"; }
 }
@@ -269,7 +269,7 @@ public sealed class Pool<T> : Resource where T : unmanaged
     public bool IsEmpty => Live == 0;
     public bool IsFull => Available == 0;
     public void Reset() => ResetCore(0);
-    public bool TryCreate(out uint index) { lock (NativeGate.Sync) { using var use = Use(); index = Native.fxmem_resource_pool_create(use.Pointer); return index != None; } }
+    public bool TryCreate(out uint index) { lock (NativeGate.Sync) { using var use = Use(); index = Native.fx_mem_resource_pool_create(use.Pointer); return index != None; } }
     public uint CreateWith(T value) { lock (NativeGate.Sync) { if (!TryCreate(out uint index)) throw new OutOfMemoryException(); Set(index, value); return index; } }
     public unsafe PoolSlot<T>? TryRent()
     {
@@ -280,16 +280,16 @@ public sealed class Pool<T> : Resource where T : unmanaged
             AllocationHandle? allocation = null;
             try
             {
-                index = Native.fxmem_resource_pool_create(lease.Pointer);
+                index = Native.fx_mem_resource_pool_create(lease.Pointer);
                 if (index == None) { lease.Dispose(); return null; }
-                var pointer = Native.fxmem_resource_pool_at(lease.Pointer, index);
+                var pointer = Native.fx_mem_resource_pool_at(lease.Pointer, index);
                 allocation = new AllocationHandle(pointer, (nuint)sizeof(T), 16, 0, lease, index);
                 return new PoolSlot<T>(new NativeBlock(allocation), index);
             }
             catch
             {
                 if (allocation is not null) allocation.Dispose();
-                else { if (index != None) Native.fxmem_resource_pool_destroy(lease.Pointer, index); lease.Dispose(); }
+                else { if (index != None) Native.fx_mem_resource_pool_destroy(lease.Pointer, index); lease.Dispose(); }
                 throw;
             }
         }
@@ -297,13 +297,13 @@ public sealed class Pool<T> : Resource where T : unmanaged
     public PoolSlot<T> Rent() => TryRent() ?? throw new OutOfMemoryException();
     private nint LivePointer(ResourceLease use, uint index)
     {
-        if (Native.fxmem_resource_pool_is_live(use.Pointer, index) == 0) throw new ArgumentOutOfRangeException(nameof(index), "The slot is out of range or not live.");
-        return Native.fxmem_resource_pool_at(use.Pointer, index);
+        if (Native.fx_mem_resource_pool_is_live(use.Pointer, index) == 0) throw new ArgumentOutOfRangeException(nameof(index), "The slot is out of range or not live.");
+        return Native.fx_mem_resource_pool_at(use.Pointer, index);
     }
     public unsafe T Get(uint index) { lock (NativeGate.Sync) { using var use = Use(); return Unsafe.ReadUnaligned<T>((void*)LivePointer(use, index)); } }
     public unsafe void Set(uint index, T value) { lock (NativeGate.Sync) { using var use = Use(); Unsafe.WriteUnaligned((void*)LivePointer(use, index), value); } }
-    public void DestroyIndex(uint index) { lock (NativeGate.Sync) { CanReclaim(); using var use = Use(); if (Native.fxmem_resource_pool_destroy(use.Pointer, index) == 0) throw new ArgumentOutOfRangeException(nameof(index)); } }
-    public bool IsLive(uint index) { lock (NativeGate.Sync) { using var use = Use(); return Native.fxmem_resource_pool_is_live(use.Pointer, index) != 0; } }
+    public void DestroyIndex(uint index) { lock (NativeGate.Sync) { CanReclaim(); using var use = Use(); if (Native.fx_mem_resource_pool_destroy(use.Pointer, index) == 0) throw new ArgumentOutOfRangeException(nameof(index)); } }
+    public bool IsLive(uint index) { lock (NativeGate.Sync) { using var use = Use(); return Native.fx_mem_resource_pool_is_live(use.Pointer, index) != 0; } }
     public IEnumerable<KeyValuePair<uint, T>> Values()
     {
         uint cursor = 0;
@@ -316,9 +316,9 @@ public sealed class Pool<T> : Resource where T : unmanaged
             using var use = Use();
             fixed (uint* pointer = &cursor)
             {
-                uint index = Native.fxmem_resource_pool_next(use.Pointer, pointer);
+                uint index = Native.fx_mem_resource_pool_next(use.Pointer, pointer);
                 if (index == None) { value = default; return false; }
-                value = new(index, Unsafe.ReadUnaligned<T>((void*)Native.fxmem_resource_pool_at(use.Pointer, index))); return true;
+                value = new(index, Unsafe.ReadUnaligned<T>((void*)Native.fx_mem_resource_pool_at(use.Pointer, index))); return true;
             }
         }
     }
@@ -332,11 +332,11 @@ public sealed class Tracking<[DynamicallyAccessedMembers(DynamicallyAccessedMemb
     public Tracking(Allocator? parent = null) : base(4, (nuint)tags.Length, parent) { }
     private static nuint Index(TTag tag) => indices.TryGetValue(tag, out nuint index) ? index : throw new ArgumentOutOfRangeException(nameof(tag));
     public Allocator Allocator(TTag tag) => new(Handle, Index(tag));
-    public void SetLimit(TTag tag, nuint bytes) { lock (NativeGate.Sync) { using var use = Use(); if (Native.fxmem_resource_set_limit(use.Pointer, Index(tag), bytes) == 0) throw new ArgumentOutOfRangeException(nameof(tag)); } }
+    public void SetLimit(TTag tag, nuint bytes) { lock (NativeGate.Sync) { using var use = Use(); if (Native.fx_mem_resource_set_limit(use.Pointer, Index(tag), bytes) == 0) throw new ArgumentOutOfRangeException(nameof(tag)); } }
     public nuint LimitOf(TTag tag) => Stats(tag).Limit;
-    public unsafe Counters Stats(TTag tag) { lock (NativeGate.Sync) { using var use = Use(); Counters value; if (Native.fxmem_resource_stats(&value, use.Pointer, Index(tag)) == 0) throw new ArgumentOutOfRangeException(nameof(tag)); return value; } }
-    public unsafe Counters Totals { get { lock (NativeGate.Sync) { using var use = Use(); Counters value; Native.fxmem_resource_totals(&value, use.Pointer); return value; } } }
-    public nuint LeakCount { get { lock (NativeGate.Sync) { using var use = Use(); return Native.fxmem_resource_leak_count(use.Pointer); } } }
+    public unsafe Counters Stats(TTag tag) { lock (NativeGate.Sync) { using var use = Use(); Counters value; if (Native.fx_mem_resource_stats(&value, use.Pointer, Index(tag)) == 0) throw new ArgumentOutOfRangeException(nameof(tag)); return value; } }
+    public unsafe Counters Totals { get { lock (NativeGate.Sync) { using var use = Use(); Counters value; Native.fx_mem_resource_totals(&value, use.Pointer); return value; } } }
+    public nuint LeakCount { get { lock (NativeGate.Sync) { using var use = Use(); return Native.fx_mem_resource_leak_count(use.Pointer); } } }
     public bool Leaked => LeakCount != 0;
     public void ResetCounters() => ResetCore(0);
     public unsafe string Report()
@@ -350,10 +350,10 @@ public sealed class Tracking<[DynamicallyAccessedMembers(DynamicallyAccessedMemb
                 for (int i = 0; i < names.Length; i++) { handles[i] = GCHandle.Alloc(Encoding.UTF8.GetBytes(names[i] + "\0"), GCHandleType.Pinned); pointers[i] = handles[i].AddrOfPinnedObject(); }
                 fixed (nint* ptr = pointers)
                 {
-                    nuint count = Native.fxmem_resource_report(null, 0, use.Pointer, (byte**)ptr);
+                    nuint count = Native.fx_mem_resource_report(null, 0, use.Pointer, (byte**)ptr);
                     if (count >= int.MaxValue) throw new OutOfMemoryException();
                     byte[] output = new byte[(int)count + 1];
-                    fixed (byte* destination = output) Native.fxmem_resource_report(destination, (nuint)output.Length, use.Pointer, (byte**)ptr);
+                    fixed (byte* destination = output) Native.fx_mem_resource_report(destination, (nuint)output.Length, use.Pointer, (byte**)ptr);
                     return Encoding.UTF8.GetString(output, 0, (int)count);
                 }
             }
@@ -363,14 +363,14 @@ public sealed class Tracking<[DynamicallyAccessedMembers(DynamicallyAccessedMemb
 }
 public static class Memory
 {
-    public static uint AbiVersion => Native.fxmem_abi_version();
-    internal static void ValidateAlignment(nuint alignment) { if (Native.fxmem_valid_alignment(alignment) == 0) throw new ArgumentOutOfRangeException(nameof(alignment)); }
-    public static unsafe nuint Forward(nuint value, nuint alignment) { nuint result; if (Native.fxmem_forward(&result, value, alignment) == 0) throw new ArgumentOutOfRangeException(nameof(value)); return result; }
-    public static nuint Backward(nuint value, nuint alignment) { ValidateAlignment(alignment); return Native.fxmem_backward(value, alignment); }
-    public static unsafe nuint Padding(nuint value, nuint alignment) { nuint result; if (Native.fxmem_padding(&result, value, alignment) == 0) throw new ArgumentOutOfRangeException(nameof(value)); return result; }
-    public static bool IsAligned(nuint value, nuint alignment) => Native.fxmem_is_aligned(value, alignment) != 0;
-    public static nuint Stricter(nuint a, nuint b) { nuint value = Native.fxmem_stricter(a, b); if (value == 0) throw new ArgumentOutOfRangeException(nameof(a)); return value; }
-    public static unsafe string Size(nuint bytes) { byte* buffer = stackalloc byte[96]; nuint n = Native.fxmem_format_size(buffer, 96, bytes); return Encoding.UTF8.GetString(buffer, checked((int)n)); }
+    public static uint AbiVersion => Native.fx_mem_abi_version();
+    internal static void ValidateAlignment(nuint alignment) { if (Native.fx_mem_valid_alignment(alignment) == 0) throw new ArgumentOutOfRangeException(nameof(alignment)); }
+    public static unsafe nuint Forward(nuint value, nuint alignment) { nuint result; if (Native.fx_mem_forward(&result, value, alignment) == 0) throw new ArgumentOutOfRangeException(nameof(value)); return result; }
+    public static nuint Backward(nuint value, nuint alignment) { ValidateAlignment(alignment); return Native.fx_mem_backward(value, alignment); }
+    public static unsafe nuint Padding(nuint value, nuint alignment) { nuint result; if (Native.fx_mem_padding(&result, value, alignment) == 0) throw new ArgumentOutOfRangeException(nameof(value)); return result; }
+    public static bool IsAligned(nuint value, nuint alignment) => Native.fx_mem_is_aligned(value, alignment) != 0;
+    public static nuint Stricter(nuint a, nuint b) { nuint value = Native.fx_mem_stricter(a, b); if (value == 0) throw new ArgumentOutOfRangeException(nameof(a)); return value; }
+    public static unsafe string Size(nuint bytes) { byte* buffer = stackalloc byte[96]; nuint n = Native.fx_mem_format_size(buffer, 96, bytes); return Encoding.UTF8.GetString(buffer, checked((int)n)); }
     public static nuint Kib(nuint n) => n << 10;
     public static nuint Mib(nuint n) => n << 20;
     public static nuint Gib(nuint n) => n << 30;

@@ -17,17 +17,17 @@ pub fn Pool(comptime T: type) type {
         first_free: Index,
         live: usize = 0,
         high_water: usize = 0,
-        fn native(self: *const Self) c.fxmem_pool {
+        fn native(self: *const Self) c.fx_mem_pool {
             return .{ .slots = @ptrCast(self.slots.ptr), .capacity = self.slots.len, .stride = @sizeOf(Slot), .value_size = @sizeOf(T), .value_offset = @offsetOf(Slot, "value"), .link_offset = @offsetOf(Slot, "link"), .first_free = self.first_free, .live = self.live, .high_water = self.high_water };
         }
-        fn sync(self: *Self, n: c.fxmem_pool) void {
+        fn sync(self: *Self, n: c.fx_mem_pool) void {
             self.first_free = n.first_free;
             self.live = n.live;
             self.high_water = n.high_water;
         }
         pub fn init(slots: []Slot) Self {
-            var n: c.fxmem_pool = undefined;
-            bridge.check(c.fxmem_pool_init(&n, slots.ptr, slots.len, @sizeOf(Slot), @sizeOf(T), @offsetOf(Slot, "value"), @offsetOf(Slot, "link")));
+            var n: c.fx_mem_pool = undefined;
+            bridge.check(c.fx_mem_pool_init(&n, slots.ptr, slots.len, @sizeOf(Slot), @sizeOf(T), @offsetOf(Slot, "value"), @offsetOf(Slot, "link")));
             return .{ .slots = slots, .first_free = n.first_free };
         }
         pub fn initAlloc(child: Allocator, count: usize) Allocator.Error!Self {
@@ -40,12 +40,12 @@ pub fn Pool(comptime T: type) type {
         }
         pub fn reset(self: *Self) void {
             var n = self.native();
-            c.fxmem_pool_reset(&n);
+            c.fx_mem_pool_reset(&n);
             self.sync(n);
         }
         pub fn createIndex(self: *Self) ?Index {
             var n = self.native();
-            const i = c.fxmem_pool_create(&n);
+            const i = c.fx_mem_pool_create(&n);
             self.sync(n);
             return if (i == none) null else i;
         }
@@ -60,7 +60,7 @@ pub fn Pool(comptime T: type) type {
         }
         pub fn destroyIndex(self: *Self, i: Index) void {
             var n = self.native();
-            bridge.check(c.fxmem_pool_destroy(&n, i));
+            bridge.check(c.fx_mem_pool_destroy(&n, i));
             self.sync(n);
         }
         pub fn destroy(self: *Self, p: *T) void {
@@ -68,21 +68,21 @@ pub fn Pool(comptime T: type) type {
         }
         pub fn at(self: *Self, i: Index) *T {
             const n = self.native();
-            return @ptrCast(@alignCast(c.fxmem_pool_at(&n, i) orelse @panic("fluxion-mem: pool index out of bounds")));
+            return @ptrCast(@alignCast(c.fx_mem_pool_at(&n, i) orelse @panic("fluxion-mem: pool index out of bounds")));
         }
         pub fn atConst(self: *const Self, i: Index) *const T {
             const n = self.native();
-            return @ptrCast(@alignCast(c.fxmem_pool_at(&n, i) orelse @panic("fluxion-mem: pool index out of bounds")));
+            return @ptrCast(@alignCast(c.fx_mem_pool_at(&n, i) orelse @panic("fluxion-mem: pool index out of bounds")));
         }
         pub fn indexOf(self: *const Self, p: *const T) Index {
             const n = self.native();
-            const i = c.fxmem_pool_index_of(&n, p);
+            const i = c.fx_mem_pool_index_of(&n, p);
             if (i == none) @panic("fluxion-mem: foreign pool pointer");
             return i;
         }
         pub fn isLive(self: *const Self, i: Index) bool {
             const n = self.native();
-            return c.fxmem_pool_is_live(&n, i) != 0;
+            return c.fx_mem_pool_is_live(&n, i) != 0;
         }
         pub fn owns(self: *const Self, p: *const T) bool {
             return layout.owns(std.mem.sliceAsBytes(self.slots), @ptrCast(p));
@@ -107,7 +107,7 @@ pub fn Pool(comptime T: type) type {
             index: Index = 0,
             pub fn next(self: *Iterator) ?*T {
                 const n = self.pool.native();
-                const i = c.fxmem_pool_next(&n, &self.index);
+                const i = c.fx_mem_pool_next(&n, &self.index);
                 return if (i == none) null else self.pool.at(i);
             }
         };

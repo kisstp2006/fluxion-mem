@@ -7,10 +7,10 @@
 const std = @import("std");
 const mem = @import("fluxion_mem");
 
-extern fn fxmem_format_size(out: [*]u8, capacity: usize, bytes: usize) usize;
-extern fn fxmem_resource_create(kind: u32, capacity: usize, value_size: usize, alignment: usize, parent: ?*anyopaque, parent_tag: usize) ?*anyopaque;
-extern fn fxmem_resource_alloc(self: ?*anyopaque, tag: usize, size: usize, alignment: usize) ?*anyopaque;
-extern fn fxmem_resource_release(self: ?*anyopaque) void;
+extern fn fx_mem_format_size(out: [*]u8, capacity: usize, bytes: usize) usize;
+extern fn fx_mem_resource_create(kind: u32, capacity: usize, value_size: usize, alignment: usize, parent: ?*anyopaque, parent_tag: usize) ?*anyopaque;
+extern fn fx_mem_resource_alloc(self: ?*anyopaque, tag: usize, size: usize, alignment: usize) ?*anyopaque;
+extern fn fx_mem_resource_release(self: ?*anyopaque) void;
 
 var backing: [8192]u8 = undefined;
 var report: [1024]u8 = undefined;
@@ -27,9 +27,9 @@ export fn check(len: usize) usize {
     var w: std.Io.Writer = .fixed(&report);
     tracking.report(&w) catch {};
     // The C's own heap and text, which the Zig above does not reach.
-    const arena_resource = fxmem_resource_create(0, len, 0, 16, null, 0);
-    defer fxmem_resource_release(arena_resource);
-    const d = fxmem_resource_alloc(arena_resource, 0, 8, 8);
-    const said = fxmem_format_size(&report, report.len, len * 1000);
+    const arena_resource = fx_mem_resource_create(0, len, 0, 16, null, 0);
+    defer fx_mem_resource_release(arena_resource);
+    const d = fx_mem_resource_alloc(arena_resource, 0, 8, 8);
+    const said = fx_mem_format_size(&report, report.len, len * 1000);
     return a.len + b.len + w.buffered().len + said + @intFromBool(d != null);
 }

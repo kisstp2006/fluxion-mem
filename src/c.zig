@@ -4,7 +4,7 @@ pub const api = @import("c_api");
 pub fn check(ok: c_int) void {
     if (ok == 0) @panic("fluxion-mem: invalid native operation");
 }
-pub fn child(parent_allocator: *const std.mem.Allocator) api.fxmem_allocator {
+pub fn child(parent_allocator: *const std.mem.Allocator) api.fx_mem_allocator {
     return .{ .context = @constCast(parent_allocator), .tag = 0, .alloc = allocate, .resize = resize, .remap = remap, .free = free };
 }
 fn owner(ctx: ?*anyopaque) *const std.mem.Allocator {

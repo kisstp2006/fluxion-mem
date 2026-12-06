@@ -6,7 +6,7 @@ const layout = @import("layout.zig");
 const bridge = @import("c.zig");
 const c = bridge.api;
 const Self = @This();
-const Node = c.fxmem_node;
+const Node = c.fx_mem_node;
 const granularity = @alignOf(Node);
 pub const min_block = @sizeOf(Node);
 const gran_align: Alignment = .fromByteUnits(granularity);
@@ -17,23 +17,23 @@ high_water: usize = 0,
 /// The free block the last call touched, where the next one starts looking
 /// (the C's `finger`): it changes how soon a block is found, never which.
 finger: ?*Node = null,
-fn native(self: *const Self) c.fxmem_free_list {
+fn native(self: *const Self) c.fx_mem_free_list {
     return .{ .buffer = self.buffer.ptr, .capacity = self.buffer.len, .first = self.first, .used = self.used, .high_water = self.high_water };
 }
-fn sync(self: *Self, value: c.fxmem_free_list) void {
+fn sync(self: *Self, value: c.fx_mem_free_list) void {
     self.first = value.first;
     self.used = value.used;
     self.high_water = value.high_water;
 }
 pub fn init(buffer: []u8) Self {
-    var state: c.fxmem_free_list = undefined;
-    c.fxmem_free_list_init(&state, buffer.ptr, buffer.len);
+    var state: c.fx_mem_free_list = undefined;
+    c.fx_mem_free_list_init(&state, buffer.ptr, buffer.len);
     return .{ .buffer = @as([*]align(granularity) u8, @ptrCast(@alignCast(state.buffer)))[0..state.capacity], .first = state.first };
 }
 pub fn initAlloc(child: Allocator, n: usize) Allocator.Error!Self {
     const buffer = try child.alignedAlloc(u8, gran_align, n);
-    var state: c.fxmem_free_list = undefined;
-    c.fxmem_free_list_init_aligned(&state, buffer.ptr, buffer.len);
+    var state: c.fx_mem_free_list = undefined;
+    c.fx_mem_free_list_init_aligned(&state, buffer.ptr, buffer.len);
     return .{ .buffer = buffer, .first = state.first };
 }
 pub fn deinit(self: *Self, child: Allocator) void {
@@ -42,30 +42,30 @@ pub fn deinit(self: *Self, child: Allocator) void {
 }
 pub fn capacity(self: *const Self) usize {
     const n = self.native();
-    return c.fxmem_free_list_capacity(&n);
+    return c.fx_mem_free_list_capacity(&n);
 }
 pub fn owns(self: *const Self, memory: []const u8) bool {
     return layout.ownsSlice(self.buffer, memory);
 }
 pub fn freeBytes(self: *const Self) usize {
     const n = self.native();
-    return c.fxmem_free_list_free_bytes(&n);
+    return c.fx_mem_free_list_free_bytes(&n);
 }
 pub fn largestFree(self: *const Self) usize {
     const n = self.native();
-    return c.fxmem_free_list_largest(&n);
+    return c.fx_mem_free_list_largest(&n);
 }
 pub fn blockCount(self: *const Self) usize {
     const n = self.native();
-    return c.fxmem_free_list_blocks(&n);
+    return c.fx_mem_free_list_blocks(&n);
 }
 pub fn verify(self: *const Self) bool {
     const n = self.native();
-    return c.fxmem_free_list_verify(&n) != 0;
+    return c.fx_mem_free_list_verify(&n) != 0;
 }
 pub fn reset(self: *Self) void {
     var n = self.native();
-    c.fxmem_free_list_reset(&n);
+    c.fx_mem_free_list_reset(&n);
     self.sync(n);
     self.finger = null;
 }
@@ -87,7 +87,7 @@ const Adapter = struct {
         _ = ra;
         const self: *Self = @ptrCast(@alignCast(ctx));
         var n = self.native();
-        const p = c.fxmem_free_list_alloc_near(&n, len, a.toByteUnits(), @ptrCast(&self.finger));
+        const p = c.fx_mem_free_list_alloc_near(&n, len, a.toByteUnits(), @ptrCast(&self.finger));
         self.sync(n);
         return @ptrCast(p);
     }
@@ -96,7 +96,7 @@ const Adapter = struct {
         _ = ra;
         const self: *Self = @ptrCast(@alignCast(ctx));
         var n = self.native();
-        const ok = c.fxmem_free_list_resize_near(&n, m.ptr, m.len, len, @ptrCast(&self.finger));
+        const ok = c.fx_mem_free_list_resize_near(&n, m.ptr, m.len, len, @ptrCast(&self.finger));
         self.sync(n);
         return ok != 0;
     }
@@ -108,7 +108,7 @@ const Adapter = struct {
         _ = ra;
         const self: *Self = @ptrCast(@alignCast(ctx));
         var n = self.native();
-        bridge.check(c.fxmem_free_list_free_near(&n, m.ptr, m.len, @ptrCast(&self.finger)));
+        bridge.check(c.fx_mem_free_list_free_near(&n, m.ptr, m.len, @ptrCast(&self.finger)));
         self.sync(n);
     }
 };

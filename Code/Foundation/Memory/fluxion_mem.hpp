@@ -18,9 +18,9 @@
 #include <type_traits>
 #include <utility>
 namespace fluxion::mem {
-enum class Side : uint32_t { front = FXMEM_FRONT, back = FXMEM_BACK };
-using Counters = fxmem_counters;
-using Info = fxmem_info;
+enum class Side : uint32_t { front = FX_MEM_FRONT, back = FX_MEM_BACK };
+using Counters = fx_mem_counters;
+using Info = fx_mem_info;
 inline bool isEmpty(const Counters &c) { return c.live_count == 0 && c.live_bytes == 0; }
 inline void check(bool ok) {
     if (!ok)
@@ -28,29 +28,29 @@ inline void check(bool ok) {
 }
 inline size_t forward(size_t n, size_t alignment) {
     size_t out;
-    check(fxmem_forward(&out, n, alignment) != 0);
+    check(fx_mem_forward(&out, n, alignment) != 0);
     return out;
 }
 inline size_t backward(size_t n, size_t alignment) {
-    check(fxmem_valid_alignment(alignment) != 0);
-    return fxmem_backward(n, alignment);
+    check(fx_mem_valid_alignment(alignment) != 0);
+    return fx_mem_backward(n, alignment);
 }
 inline size_t padding(size_t n, size_t alignment) {
     size_t out;
-    check(fxmem_padding(&out, n, alignment) != 0);
+    check(fx_mem_padding(&out, n, alignment) != 0);
     return out;
 }
-inline bool isAligned(size_t n, size_t alignment) { return fxmem_is_aligned(n, alignment) != 0; }
+inline bool isAligned(size_t n, size_t alignment) { return fx_mem_is_aligned(n, alignment) != 0; }
 inline size_t stricter(size_t a, size_t b) {
-    size_t out = fxmem_stricter(a, b);
+    size_t out = fx_mem_stricter(a, b);
     check(out != 0);
     return out;
 }
 inline bool owns(std::span<const std::byte> region, const void *p) {
-    return fxmem_owns(region.data(), region.size(), p) != 0;
+    return fx_mem_owns(region.data(), region.size(), p) != 0;
 }
 inline bool ownsSlice(std::span<const std::byte> region, std::span<const std::byte> memory) {
-    return fxmem_owns_slice(region.data(), region.size(), memory.data(), memory.size()) != 0;
+    return fx_mem_owns_slice(region.data(), region.size(), memory.data(), memory.size()) != 0;
 }
 inline std::optional<std::span<std::byte>> alignSlice(std::span<std::byte> buffer,
                                                       size_t alignment) {
@@ -61,17 +61,17 @@ inline std::optional<std::span<std::byte>> alignSlice(std::span<std::byte> buffe
 }
 inline std::string size(size_t n) {
     char buffer[96];
-    auto length = fxmem_format_size(buffer, sizeof(buffer), n);
+    auto length = fx_mem_format_size(buffer, sizeof(buffer), n);
     return {buffer, length};
 }
 inline constexpr size_t kib(size_t n) { return n << 10; }
 inline constexpr size_t mib(size_t n) { return n << 20; }
 inline constexpr size_t gib(size_t n) { return n << 30; }
-using ResourcePtr = std::shared_ptr<fxmem_resource>;
-inline ResourcePtr adopt(fxmem_resource *p) {
+using ResourcePtr = std::shared_ptr<fx_mem_resource>;
+inline ResourcePtr adopt(fx_mem_resource *p) {
     if (!p)
         throw std::bad_alloc();
-    return {p, fxmem_resource_release};
+    return {p, fx_mem_resource_release};
 }
 class Allocator {
     ResourcePtr owner_;
@@ -80,13 +80,13 @@ class Allocator {
   public:
     Allocator() = default;
     Allocator(ResourcePtr owner, size_t tag) : owner_(std::move(owner)), tag_(tag) {}
-    fxmem_resource *native() const { return owner_.get(); }
+    fx_mem_resource *native() const { return owner_.get(); }
     size_t tag() const { return tag_; }
     const ResourcePtr &owner() const { return owner_; }
     std::optional<std::span<std::byte>>
     tryAllocate(size_t bytes, size_t alignment = alignof(std::max_align_t)) const {
-        check(fxmem_valid_alignment(alignment) != 0);
-        auto p = fxmem_resource_alloc(native(), tag_, bytes, alignment);
+        check(fx_mem_valid_alignment(alignment) != 0);
+        auto p = fx_mem_resource_alloc(native(), tag_, bytes, alignment);
         if (!p)
             return std::nullopt;
         return std::span<std::byte>(static_cast<std::byte *>(p), bytes);
@@ -99,11 +99,11 @@ class Allocator {
         return *result;
     }
     void free(std::span<std::byte> memory, size_t alignment = alignof(std::max_align_t)) const {
-        check(fxmem_resource_free(native(), tag_, memory.data(), memory.size(), alignment) != 0);
+        check(fx_mem_resource_free(native(), tag_, memory.data(), memory.size(), alignment) != 0);
     }
     bool resize(std::span<std::byte> &memory, size_t bytes,
                 size_t alignment = alignof(std::max_align_t)) const {
-        if (!fxmem_resource_resize(native(), tag_, memory.data(), memory.size(), alignment, bytes))
+        if (!fx_mem_resource_resize(native(), tag_, memory.data(), memory.size(), alignment, bytes))
             return false;
         memory = {memory.data(), bytes};
         return true;
@@ -111,7 +111,7 @@ class Allocator {
     bool remap(std::span<std::byte> &memory, size_t bytes,
                size_t alignment = alignof(std::max_align_t)) const {
         auto p =
-            fxmem_resource_remap(native(), tag_, memory.data(), memory.size(), alignment, bytes);
+            fx_mem_resource_remap(native(), tag_, memory.data(), memory.size(), alignment, bytes);
         if (!p)
             return false;
         memory = {static_cast<std::byte *>(p), bytes};
@@ -149,7 +149,7 @@ class Scope {
 
   public:
     Scope(ResourcePtr owner, size_t tag)
-        : owner_(std::move(owner)), tag_(tag), mark_(fxmem_resource_mark(owner_.get(), tag)) {}
+        : owner_(std::move(owner)), tag_(tag), mark_(fx_mem_resource_mark(owner_.get(), tag)) {}
     Scope(const Scope &) = delete;
     Scope &operator=(const Scope &) = delete;
     Scope(Scope &&other) noexcept
@@ -157,7 +157,7 @@ class Scope {
           active_(std::exchange(other.active_, false)) {}
     void end() noexcept {
         if (active_) {
-            (void)fxmem_resource_restore(owner_.get(), tag_, mark_);
+            (void)fx_mem_resource_restore(owner_.get(), tag_, mark_);
             active_ = false;
         }
     }
@@ -169,7 +169,7 @@ class Resource {
     explicit Resource(ResourcePtr owner) : owner_(std::move(owner)) {}
     static ResourcePtr create(uint32_t kind, size_t capacity, const Allocator &parent = {},
                               size_t value_size = 0, size_t alignment = 1) {
-        return adopt(fxmem_resource_create(kind, capacity, value_size, alignment, parent.native(),
+        return adopt(fx_mem_resource_create(kind, capacity, value_size, alignment, parent.native(),
                                            parent.tag()));
     }
 
@@ -178,10 +178,10 @@ class Resource {
     Resource &operator=(const Resource &) = delete;
     Resource(Resource &&) = default;
     Resource &operator=(Resource &&) = default;
-    fxmem_resource *native() const { return owner_.get(); }
+    fx_mem_resource *native() const { return owner_.get(); }
     Info info() const {
         Info out;
-        fxmem_resource_info(&out, native());
+        fx_mem_resource_info(&out, native());
         return out;
     }
     size_t capacity() const { return info().capacity; }
@@ -189,22 +189,22 @@ class Resource {
     size_t highWater() const { return info().high_water; }
     size_t remaining() const { return info().remaining; }
     bool owns(std::span<const std::byte> memory) const {
-        return fxmem_resource_owns(native(), memory.data(), memory.size()) != 0;
+        return fx_mem_resource_owns(native(), memory.data(), memory.size()) != 0;
     }
 };
 class Arena final : public Resource {
   public:
     explicit Arena(size_t bytes, const Allocator &parent = {})
-        : Resource(create(FXMEM_ARENA, bytes, parent)) {}
+        : Resource(create(FX_MEM_ARENA, bytes, parent)) {}
     explicit Arena(std::span<std::byte> buffer)
-        : Resource(adopt(fxmem_resource_borrow(FXMEM_ARENA, buffer.data(), buffer.size()))) {}
+        : Resource(adopt(fx_mem_resource_borrow(FX_MEM_ARENA, buffer.data(), buffer.size()))) {}
     Allocator allocator() const { return {owner_, 0}; }
-    void reset() { check(fxmem_resource_reset(native(), 0) != 0); }
-    size_t mark() const { return fxmem_resource_mark(native(), 0); }
-    void restore(size_t mark) { check(fxmem_resource_restore(native(), 0, mark) != 0); }
+    void reset() { check(fx_mem_resource_reset(native(), 0) != 0); }
+    size_t mark() const { return fx_mem_resource_mark(native(), 0); }
+    void restore(size_t mark) { check(fx_mem_resource_restore(native(), 0, mark) != 0); }
     Scope scope() const { return {owner_, 0}; }
     bool isLastAllocation(std::span<const std::byte> block) const {
-        return fxmem_resource_is_last(native(), block.data(), block.size()) != 0;
+        return fx_mem_resource_is_last(native(), block.data(), block.size()) != 0;
     }
 };
 class Stack final : public Resource {
@@ -216,9 +216,9 @@ class Stack final : public Resource {
 
   public:
     explicit Stack(size_t bytes, const Allocator &parent = {})
-        : Resource(create(FXMEM_STACK, bytes, parent)) {}
+        : Resource(create(FX_MEM_STACK, bytes, parent)) {}
     explicit Stack(std::span<std::byte> buffer)
-        : Resource(adopt(fxmem_resource_borrow(FXMEM_STACK, buffer.data(), buffer.size()))) {}
+        : Resource(adopt(fx_mem_resource_borrow(FX_MEM_STACK, buffer.data(), buffer.size()))) {}
     Allocator allocator(Side side) const { return {owner_, checked(side)}; }
     size_t usedBy(Side side) const {
         check(checked(side) < 2);
@@ -228,33 +228,33 @@ class Stack final : public Resource {
         check(checked(side) < 2);
         return side == Side::front ? info().front_high_water : info().back_high_water;
     }
-    void reset(Side side) { check(fxmem_resource_reset(native(), checked(side)) != 0); }
+    void reset(Side side) { check(fx_mem_resource_reset(native(), checked(side)) != 0); }
     void resetAll() {
         reset(Side::front);
         reset(Side::back);
     }
-    size_t mark(Side side) const { return fxmem_resource_mark(native(), checked(side)); }
+    size_t mark(Side side) const { return fx_mem_resource_mark(native(), checked(side)); }
     void restore(Side side, size_t mark) {
-        check(fxmem_resource_restore(native(), checked(side), mark) != 0);
+        check(fx_mem_resource_restore(native(), checked(side), mark) != 0);
     }
     Scope scope(Side side) const { return {owner_, checked(side)}; }
     std::optional<Side> sideOf(std::span<const std::byte> memory) const {
-        int side = fxmem_resource_side_of(native(), memory.data(), memory.size());
+        int side = fx_mem_resource_side_of(native(), memory.data(), memory.size());
         return side < 0 ? std::nullopt : std::optional<Side>(static_cast<Side>(side));
     }
 };
 class FreeList final : public Resource {
   public:
     explicit FreeList(size_t bytes, const Allocator &parent = {})
-        : Resource(create(FXMEM_FREE_LIST, bytes, parent)) {}
+        : Resource(create(FX_MEM_FREE_LIST, bytes, parent)) {}
     explicit FreeList(std::span<std::byte> buffer)
-        : Resource(adopt(fxmem_resource_borrow(FXMEM_FREE_LIST, buffer.data(), buffer.size()))) {}
+        : Resource(adopt(fx_mem_resource_borrow(FX_MEM_FREE_LIST, buffer.data(), buffer.size()))) {}
     Allocator allocator() const { return {owner_, 0}; }
-    void reset() { check(fxmem_resource_reset(native(), 0) != 0); }
+    void reset() { check(fx_mem_resource_reset(native(), 0) != 0); }
     size_t freeBytes() const { return remaining(); }
     size_t largestFree() const { return info().largest_free; }
     size_t blockCount() const { return info().block_count; }
-    bool verify() const { return fxmem_resource_verify(native()) != 0; }
+    bool verify() const { return fx_mem_resource_verify(native()) != 0; }
     std::string toString() const {
         auto i = info();
         return size(i.used) + " of " + size(i.capacity) + " used, " +
@@ -271,22 +271,22 @@ template <class T> class Pool final : public Resource {
         uint32_t link;
     };
     using Index = uint32_t;
-    static constexpr Index none = FXMEM_NONE;
-    static constexpr size_t max_capacity = FXMEM_IN_USE;
+    static constexpr Index none = FX_MEM_NONE;
+    static constexpr size_t max_capacity = FX_MEM_IN_USE;
     explicit Pool(size_t count, const Allocator &parent = {})
-        : Resource(Resource::create(FXMEM_POOL, count, parent, sizeof(T), alignof(T))) {}
+        : Resource(Resource::create(FX_MEM_POOL, count, parent, sizeof(T), alignof(T))) {}
     explicit Pool(std::span<Slot> slots)
         : Resource(
-              adopt(fxmem_resource_pool_borrow(slots.data(), slots.size(), sizeof(Slot), sizeof(T),
+              adopt(fx_mem_resource_pool_borrow(slots.data(), slots.size(), sizeof(Slot), sizeof(T),
                                                offsetof(Slot, value), offsetof(Slot, link)))) {}
     size_t live() const { return info().live; }
     size_t available() const { return remaining(); }
     bool isEmpty() const { return live() == 0; }
     bool isFull() const { return available() == 0; }
     size_t bytes() const { return info().bytes; }
-    void reset() { check(fxmem_resource_reset(native(), 0) != 0); }
+    void reset() { check(fx_mem_resource_reset(native(), 0) != 0); }
     std::optional<Index> createIndex() {
-        auto i = fxmem_resource_pool_create(native());
+        auto i = fx_mem_resource_pool_create(native());
         return i == none ? std::nullopt : std::optional<Index>(i);
     }
     T *create() {
@@ -297,27 +297,27 @@ template <class T> class Pool final : public Resource {
         auto i = createIndex();
         return i ? std::construct_at(at(*i), value) : nullptr;
     }
-    void destroyIndex(Index i) { check(fxmem_resource_pool_destroy(native(), i) != 0); }
+    void destroyIndex(Index i) { check(fx_mem_resource_pool_destroy(native(), i) != 0); }
     void destroy(T *p) { destroyIndex(indexOf(p)); }
     T *at(Index i) {
-        auto p = fxmem_resource_pool_at(native(), i);
+        auto p = fx_mem_resource_pool_at(native(), i);
         if (!p)
             throw std::out_of_range("pool index");
         return static_cast<T *>(p);
     }
     const T *atConst(Index i) const {
-        auto p = fxmem_resource_pool_at(native(), i);
+        auto p = fx_mem_resource_pool_at(native(), i);
         if (!p)
             throw std::out_of_range("pool index");
         return static_cast<const T *>(p);
     }
     Index indexOf(const T *p) const {
-        auto i = fxmem_resource_pool_index_of(native(), p);
+        auto i = fx_mem_resource_pool_index_of(native(), p);
         check(i != none);
         return i;
     }
-    bool isLive(Index i) const { return fxmem_resource_pool_is_live(native(), i) != 0; }
-    bool owns(const T *p) const { return fxmem_resource_pool_index_of(native(), p) != none; }
+    bool isLive(Index i) const { return fx_mem_resource_pool_is_live(native(), i) != 0; }
+    bool owns(const T *p) const { return fx_mem_resource_pool_index_of(native(), p) != none; }
     class Iterator {
         ResourcePtr owner_;
         Index cursor_ = 0, index_ = none;
@@ -326,11 +326,11 @@ template <class T> class Pool final : public Resource {
         explicit Iterator(ResourcePtr owner) : owner_(std::move(owner)) { ++*this; }
         Iterator() = default;
         Iterator &operator++() {
-            index_ = fxmem_resource_pool_next(owner_.get(), &cursor_);
+            index_ = fx_mem_resource_pool_next(owner_.get(), &cursor_);
             return *this;
         }
         T &operator*() const {
-            return *static_cast<T *>(fxmem_resource_pool_at(owner_.get(), index_));
+            return *static_cast<T *>(fx_mem_resource_pool_at(owner_.get(), index_));
         }
         bool operator!=(const Iterator &other) const { return index_ != other.index_; }
     };
@@ -346,7 +346,7 @@ template <size_t N> class Tracking final : public Resource {
 
   public:
     explicit Tracking(const Allocator &parent = {}, std::array<std::string, N> names = {})
-        : Resource(create(FXMEM_TRACKING, N, parent)), names_(std::move(names)) {
+        : Resource(create(FX_MEM_TRACKING, N, parent)), names_(std::move(names)) {
         for (size_t i = 0; i < N; i++)
             if (names_[i].empty())
                 names_[i] = std::to_string(i);
@@ -357,33 +357,33 @@ template <size_t N> class Tracking final : public Resource {
     }
     void setLimit(size_t i, size_t bytes) {
         category(i);
-        check(fxmem_resource_set_limit(native(), i, bytes) != 0);
+        check(fx_mem_resource_set_limit(native(), i, bytes) != 0);
     }
     size_t limitOf(size_t i) const { return stats(i).limit; }
     Counters stats(size_t i) const {
         category(i);
         Counters out;
-        check(fxmem_resource_stats(&out, native(), i) != 0);
+        check(fx_mem_resource_stats(&out, native(), i) != 0);
         return out;
     }
     Counters totals() const {
         Counters out;
-        fxmem_resource_totals(&out, native());
+        fx_mem_resource_totals(&out, native());
         return out;
     }
-    size_t leakCount() const { return fxmem_resource_leak_count(native()); }
+    size_t leakCount() const { return fx_mem_resource_leak_count(native()); }
     bool leaked() const { return leakCount() != 0; }
     void resetCounters() {
-        if (!fxmem_resource_reset(native(), 0))
+        if (!fx_mem_resource_reset(native(), 0))
             throw std::logic_error("cannot reset counters while allocations are live");
     }
     std::string report() const {
         std::array<const char *, N> names;
         for (size_t i = 0; i < N; i++)
             names[i] = names_[i].c_str();
-        size_t n = fxmem_resource_report(nullptr, 0, native(), names.data());
+        size_t n = fx_mem_resource_report(nullptr, 0, native(), names.data());
         std::string output(n, '\0');
-        fxmem_resource_report(output.data(), n + 1, native(), names.data());
+        fx_mem_resource_report(output.data(), n + 1, native(), names.data());
         return output;
     }
 };

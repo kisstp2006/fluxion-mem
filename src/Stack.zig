@@ -12,10 +12,10 @@ back_used: usize = 0,
 front_high_water: usize = 0,
 back_high_water: usize = 0,
 pub const Side = enum { front, back };
-fn native(self: *const Self) c.fxmem_stack {
+fn native(self: *const Self) c.fx_mem_stack {
     return .{ .buffer = self.buffer.ptr, .capacity = self.buffer.len, .front_used = self.front_used, .back_used = self.back_used, .front_high_water = self.front_high_water, .back_high_water = self.back_high_water };
 }
-fn sync(self: *Self, value: c.fxmem_stack) void {
+fn sync(self: *Self, value: c.fx_mem_stack) void {
     self.front_used = value.front_used;
     self.back_used = value.back_used;
     self.front_high_water = value.front_high_water;
@@ -49,7 +49,7 @@ pub fn remaining(self: *const Self) usize {
 }
 pub fn sideOf(self: *const Self, memory: []const u8) ?Side {
     const n = self.native();
-    const side = c.fxmem_stack_side_of(&n, memory.ptr, memory.len);
+    const side = c.fx_mem_stack_side_of(&n, memory.ptr, memory.len);
     return if (side < 0) null else @fromBackingInt(@intCast(side));
 }
 pub fn mark(self: *const Self, side: Side) Mark {
@@ -57,7 +57,7 @@ pub fn mark(self: *const Self, side: Side) Mark {
 }
 pub fn restore(self: *Self, side: Side, m: Mark) void {
     var n = self.native();
-    c.fxmem_stack_restore(&n, @backingInt(side), @backingInt(m));
+    c.fx_mem_stack_restore(&n, @backingInt(side), @backingInt(m));
     self.sync(n);
 }
 pub fn reset(self: *Self, side: Side) void {
@@ -88,7 +88,7 @@ fn Adapter(comptime side: Side) type {
             _ = ra;
             const self: *Self = @ptrCast(@alignCast(ctx));
             var n = self.native();
-            const p = c.fxmem_stack_alloc(&n, @backingInt(side), len, a.toByteUnits());
+            const p = c.fx_mem_stack_alloc(&n, @backingInt(side), len, a.toByteUnits());
             self.sync(n);
             return @ptrCast(p);
         }
@@ -97,7 +97,7 @@ fn Adapter(comptime side: Side) type {
             _ = ra;
             const self: *Self = @ptrCast(@alignCast(ctx));
             var n = self.native();
-            const ok = c.fxmem_stack_resize(&n, @backingInt(side), m.ptr, m.len, len);
+            const ok = c.fx_mem_stack_resize(&n, @backingInt(side), m.ptr, m.len, len);
             self.sync(n);
             return ok != 0;
         }
@@ -109,7 +109,7 @@ fn Adapter(comptime side: Side) type {
             _ = ra;
             const self: *Self = @ptrCast(@alignCast(ctx));
             var n = self.native();
-            bridge.check(c.fxmem_stack_free(&n, @backingInt(side), m.ptr, m.len));
+            bridge.check(c.fx_mem_stack_free(&n, @backingInt(side), m.ptr, m.len));
             self.sync(n);
         }
     };
