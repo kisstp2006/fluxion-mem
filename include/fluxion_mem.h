@@ -112,6 +112,18 @@ FXMEM_API size_t fxmem_free_list_free_bytes(const fxmem_free_list *self);
 FXMEM_API size_t fxmem_free_list_largest(const fxmem_free_list *self);
 FXMEM_API size_t fxmem_free_list_blocks(const fxmem_free_list *self);
 FXMEM_API int32_t fxmem_free_list_verify(const fxmem_free_list *self);
+/* alloc, resize and free that start their walk of the free blocks from *finger,
+   the block the last of them touched, rather than the first: the same results,
+   found sooner when calls land near each other. *finger starts NULL; once one
+   of these has used it, every change to the list goes through them with it,
+   or it is set back to NULL (after a reset, or a call without it). */
+FXMEM_API void *fxmem_free_list_alloc_near(fxmem_free_list *self, size_t size, size_t alignment,
+                                           fxmem_node **finger);
+FXMEM_API int32_t fxmem_free_list_resize_near(fxmem_free_list *self, void *pointer,
+                                              size_t old_size, size_t new_size,
+                                              fxmem_node **finger);
+FXMEM_API int32_t fxmem_free_list_free_near(fxmem_free_list *self, void *pointer, size_t size,
+                                            fxmem_node **finger);
 FXMEM_API int32_t fxmem_pool_layout(size_t *stride, size_t *link_offset, size_t value_size,
                                     size_t alignment);
 FXMEM_API int32_t fxmem_pool_init(fxmem_pool *out, void *slots, size_t count, size_t stride,

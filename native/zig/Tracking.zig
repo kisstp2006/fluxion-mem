@@ -171,28 +171,71 @@ pub fn Tracking(comptime Tag: type) type {
         // The allocators
         // -----------------------------------------------------------------
 
+        // The C's fxmem_tracking_alloc/resize/remap/free, step for step, on
+        // the same counters: here, so that a call is one indirect call to the
+        // child rather than three (through the C and back out of it).
+        fn budget(counters: *const Counters, extra: usize) bool {
+            return extra <= std.math.maxInt(usize) - counters.live_bytes and
+                (counters.limit == 0 or (counters.live_bytes <= counters.limit and extra <= counters.limit - counters.live_bytes));
+        }
+        fn account(counters: *Counters, old: usize, n: usize) void {
+            if (n >= old) {
+                const extra = n - old;
+                counters.live_bytes += extra;
+                counters.total_bytes +%= extra;
+                counters.peak_bytes = @max(counters.peak_bytes, counters.live_bytes);
+            } else counters.live_bytes -= old - n;
+        }
         fn Adapter(comptime tag: usize) type {
             return struct {
                 const table: Allocator.VTable = .{ .alloc = alloc, .resize = resize, .remap = remap, .free = free };
                 fn alloc(ctx: *anyopaque, n: usize, a: Alignment, ra: usize) ?[*]u8 {
                     const self: *Self = @ptrCast(@alignCast(ctx));
-                    var state = self.native();
-                    return @ptrCast(c.fxmem_tracking_alloc(&state, tag, n, a.toByteUnits(), ra));
+                    const counters = &self.counters[tag];
+                    if (!budget(counters, n)) {
+                        counters.refused_count +%= 1;
+                        return null;
+                    }
+                    const p = self.child.rawAlloc(n, a, ra) orelse {
+                        counters.refused_count +%= 1;
+                        return null;
+                    };
+                    account(counters, 0, n);
+                    counters.live_count +%= 1;
+                    counters.total_count +%= 1;
+                    return p;
                 }
                 fn resize(ctx: *anyopaque, m: []u8, a: Alignment, n: usize, ra: usize) bool {
                     const self: *Self = @ptrCast(@alignCast(ctx));
-                    var state = self.native();
-                    return c.fxmem_tracking_resize(&state, tag, m.ptr, m.len, a.toByteUnits(), n, ra) != 0;
+                    const counters = &self.counters[tag];
+                    if (counters.live_count == 0 or counters.live_bytes < m.len) return false;
+                    if (n > m.len and !budget(counters, n - m.len)) {
+                        counters.refused_count +%= 1;
+                        return false;
+                    }
+                    if (!self.child.rawResize(m, a, n, ra)) return false;
+                    account(counters, m.len, n);
+                    return true;
                 }
                 fn remap(ctx: *anyopaque, m: []u8, a: Alignment, n: usize, ra: usize) ?[*]u8 {
                     const self: *Self = @ptrCast(@alignCast(ctx));
-                    var state = self.native();
-                    return @ptrCast(c.fxmem_tracking_remap(&state, tag, m.ptr, m.len, a.toByteUnits(), n, ra));
+                    const counters = &self.counters[tag];
+                    if (counters.live_count == 0 or counters.live_bytes < m.len) return null;
+                    if (n > m.len and !budget(counters, n - m.len)) {
+                        counters.refused_count +%= 1;
+                        return null;
+                    }
+                    const p = self.child.rawRemap(m, a, n, ra) orelse return null;
+                    account(counters, m.len, n);
+                    return p;
                 }
                 fn free(ctx: *anyopaque, m: []u8, a: Alignment, ra: usize) void {
                     const self: *Self = @ptrCast(@alignCast(ctx));
-                    var state = self.native();
-                    bridge.check(c.fxmem_tracking_free(&state, tag, m.ptr, m.len, a.toByteUnits(), ra));
+                    const counters = &self.counters[tag];
+                    bridge.check(@intFromBool(counters.live_count != 0 and m.len <= counters.live_bytes));
+                    counters.live_count -= 1;
+                    counters.live_bytes -= m.len;
+                    self.child.rawFree(m, a, ra);
                 }
             };
         }

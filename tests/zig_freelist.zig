@@ -363,3 +363,51 @@ test "printing says how full it is" {
 
 const min_block = FreeList.min_block;
 const Alignment = mem.Alignment;
+
+test "where the last call left off changes how soon a block is found, never which" {
+    // Two lists over buffers at the same alignment, fed the same calls: one
+    // keeps its finger, the other has it dropped before every call, so walks
+    // from the first block each time.
+    const size = 64 * 1024;
+    const left = try testing.allocator.alignedAlloc(u8, .fromByteUnits(4096), size);
+    defer testing.allocator.free(left);
+    const right = try testing.allocator.alignedAlloc(u8, .fromByteUnits(4096), size);
+    defer testing.allocator.free(right);
+    var fast: FreeList = .init(left);
+    var slow: FreeList = .init(right);
+    const Live = struct { offset: usize, len: usize };
+    var live: std.ArrayList(Live) = .empty;
+    defer live.deinit(testing.allocator);
+    var prng: std.Random.DefaultPrng = .init(0xF1A6E2);
+    const rng = prng.random();
+    for (0..20000) |_| {
+        slow.finger = null;
+        const choice = rng.uintLessThan(u8, 10);
+        if (choice < 4 or live.items.len == 0) {
+            const len = 1 + rng.uintLessThan(usize, if (rng.uintLessThan(u8, 8) == 0) 3000 else 200);
+            const alignment: Alignment = .fromByteUnits(@as(usize, 1) << @intCast(rng.uintLessThan(u6, 7)));
+            const a = fast.allocator().rawAlloc(len, alignment, 0);
+            const b = slow.allocator().rawAlloc(len, alignment, 0);
+            try testing.expectEqual(a == null, b == null);
+            if (a) |p| {
+                try testing.expectEqual(@intFromPtr(p) - @intFromPtr(left.ptr), @intFromPtr(b.?) - @intFromPtr(right.ptr));
+                try live.append(testing.allocator, .{ .offset = @intFromPtr(p) - @intFromPtr(left.ptr), .len = len });
+            }
+        } else if (choice < 8) {
+            const block = live.swapRemove(rng.uintLessThan(usize, live.items.len));
+            fast.allocator().free(left[block.offset..][0..block.len]);
+            slow.allocator().free(right[block.offset..][0..block.len]);
+        } else {
+            const block = &live.items[rng.uintLessThan(usize, live.items.len)];
+            const len = 1 + rng.uintLessThan(usize, 400);
+            const a = fast.allocator().resize(left[block.offset..][0..block.len], len);
+            try testing.expectEqual(a, slow.allocator().resize(right[block.offset..][0..block.len], len));
+            if (a) block.len = len;
+        }
+        try testing.expectEqual(fast.used, slow.used);
+        try testing.expectEqual(fast.high_water, slow.high_water);
+        try testing.expectEqual(fast.blockCount(), slow.blockCount());
+        try testing.expectEqual(fast.largestFree(), slow.largestFree());
+    }
+    try testing.expect(fast.verify() and slow.verify());
+}

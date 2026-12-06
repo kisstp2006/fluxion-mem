@@ -295,6 +295,7 @@ the report at the end.
 zig build test        # run the test suite
 zig build example     # build and run the demo tour
 zig build docs        # generate API documentation into zig-out/docs
+zig build bench       # time every allocator (-- --out mem.json writes fluxion-bench-v1)
 ```
 
 ## Requirements

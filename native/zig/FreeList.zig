@@ -14,6 +14,9 @@ buffer: []align(granularity) u8,
 first: ?*Node,
 used: usize = 0,
 high_water: usize = 0,
+/// The free block the last call touched, where the next one starts looking
+/// (the C's `finger`): it changes how soon a block is found, never which.
+finger: ?*Node = null,
 fn native(self: *const Self) c.fxmem_free_list {
     return .{ .buffer = self.buffer.ptr, .capacity = self.buffer.len, .first = self.first, .used = self.used, .high_water = self.high_water };
 }
@@ -64,6 +67,7 @@ pub fn reset(self: *Self) void {
     var n = self.native();
     c.fxmem_free_list_reset(&n);
     self.sync(n);
+    self.finger = null;
 }
 pub fn format(self: *const Self, w: *std.Io.Writer) std.Io.Writer.Error!void {
     try w.print("{f} of {f} used, {d} free blocks, largest {f}", .{
@@ -83,7 +87,7 @@ const Adapter = struct {
         _ = ra;
         const self: *Self = @ptrCast(@alignCast(ctx));
         var n = self.native();
-        const p = c.fxmem_free_list_alloc(&n, len, a.toByteUnits());
+        const p = c.fxmem_free_list_alloc_near(&n, len, a.toByteUnits(), @ptrCast(&self.finger));
         self.sync(n);
         return @ptrCast(p);
     }
@@ -92,7 +96,7 @@ const Adapter = struct {
         _ = ra;
         const self: *Self = @ptrCast(@alignCast(ctx));
         var n = self.native();
-        const ok = c.fxmem_free_list_resize(&n, m.ptr, m.len, len);
+        const ok = c.fxmem_free_list_resize_near(&n, m.ptr, m.len, len, @ptrCast(&self.finger));
         self.sync(n);
         return ok != 0;
     }
@@ -104,7 +108,7 @@ const Adapter = struct {
         _ = ra;
         const self: *Self = @ptrCast(@alignCast(ctx));
         var n = self.native();
-        bridge.check(c.fxmem_free_list_free(&n, m.ptr, m.len));
+        bridge.check(c.fxmem_free_list_free_near(&n, m.ptr, m.len, @ptrCast(&self.finger)));
         self.sync(n);
     }
 };

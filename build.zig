@@ -24,7 +24,7 @@ pub fn build(b: *std.Build) void {
         mod.addIncludePath(b.path("native/freestanding"));
         mod.addCSourceFile(.{ .file = b.path("native/freestanding/format.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" } });
     }
-    mod.addCSourceFile(.{ .file = b.path("native/fluxion_mem.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror", b.fmt("-DFXMEM_POISON={d}", .{@intFromBool(optimize == .debug or optimize == .safe)}) } });
+    mod.addCSourceFile(.{ .file = b.path("native/fluxion_mem.c"), .flags = coreFlags(b, optimize, false) });
 
     const api_tests = b.createModule(.{ .root_source_file = b.path("tests/zig_api.zig"), .target = target, .optimize = optimize, .imports = &.{.{ .name = "fluxion_mem", .module = mod }} });
     // zig build test
@@ -45,6 +45,31 @@ pub fn build(b: *std.Build) void {
     zig_bins.dependOn(&b.addInstallArtifact(compat_tests, .{ .dest_dir = .{ .override = .{ .custom = "test" } } }).step);
     test_step.dependOn(&b.addRunArtifact(compat_tests).step);
     addNative(b, target, optimize, test_step, platform);
+
+    // zig build bench [-- --out mem.json]: every allocator timed allocating
+    // and freeing, on sizes drawn from a fixed seed. Always optimised, the C
+    // core included and without its poisoning: a debug build's timings say
+    // nothing.
+    const bench_optimize: std.lang.Optimize = if (optimize == .debug) .fast else optimize;
+    const bench_lib = b.createModule(.{
+        .root_source_file = b.path("native/zig/root.zig"),
+        .target = target,
+        .optimize = bench_optimize,
+        .link_libc = target.result.os.tag != .freestanding,
+    });
+    bench_lib.addIncludePath(b.path("include"));
+    bench_lib.addImport("c_api", cApi(b, target, bench_optimize));
+    bench_lib.addCSourceFile(.{ .file = b.path("native/fluxion_mem.c"), .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror", b.fmt("-DFXMEM_POISON={d}", .{@intFromBool(bench_optimize == .safe)}) } });
+    const bench = b.addExecutable(.{ .name = "fluxion-mem-bench", .root_module = b.createModule(.{
+        .root_source_file = b.path("bench/bench.zig"),
+        .target = target,
+        .optimize = bench_optimize,
+        .imports = &.{.{ .name = "fluxion_mem", .module = bench_lib }},
+    }) });
+    platform.apply(b, bench, false);
+    const run_bench = b.addRunArtifact(bench);
+    run_bench.addPassthruArgs();
+    b.step("bench", "Time every allocator allocating and freeing").dependOn(&run_bench.step);
 
     // The library as a browser build has it - wasm32-freestanding, no C
     // library under it - built, linked and never run: see tests/wasm_check.zig.
@@ -80,10 +105,26 @@ fn cApi(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.lang.Opti
     if (freestanding) translate.addIncludePath(b.path("native/freestanding"));
     return translate.createModule();
 }
+/// The C core's compiler flags. Poisoning follows the mode (debug and safe);
+/// the code is optimised even in a debug build, which the engine's editor
+/// runs. Zig puts these flags after its own -O0, so -O2 wins; debug info and
+/// the sanitizer stay as the mode has them.
+fn coreFlags(b: *std.Build, optimize: std.lang.Optimize, shared: bool) []const []const u8 {
+    const poison = b.fmt("-DFXMEM_POISON={d}", .{@intFromBool(optimize == .debug or optimize == .safe)});
+    const debug = optimize == .debug;
+    if (shared) return if (debug)
+        b.allocator.dupe([]const u8, &.{ "-std=c11", "-Wall", "-Wextra", "-Werror", poison, "-DFXMEM_SHARED", "-DFXMEM_BUILD", "-O2" }) catch @panic("out of memory")
+    else
+        b.allocator.dupe([]const u8, &.{ "-std=c11", "-Wall", "-Wextra", "-Werror", poison, "-DFXMEM_SHARED", "-DFXMEM_BUILD" }) catch @panic("out of memory");
+    return if (debug)
+        b.allocator.dupe([]const u8, &.{ "-std=c11", "-Wall", "-Wextra", "-Werror", poison, "-O2" }) catch @panic("out of memory")
+    else
+        b.allocator.dupe([]const u8, &.{ "-std=c11", "-Wall", "-Wextra", "-Werror", poison }) catch @panic("out of memory");
+}
 fn module(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.lang.Optimize, shared: bool) *std.Build.Module {
     const m = b.createModule(.{ .target = target, .optimize = optimize, .link_libc = true, .pic = true });
     m.addIncludePath(b.path("include"));
-    m.addCSourceFile(.{ .file = b.path("native/fluxion_mem.c"), .flags = if (shared) &.{ "-std=c11", "-Wall", "-Wextra", "-Werror", b.fmt("-DFXMEM_POISON={d}", .{@intFromBool(optimize == .debug or optimize == .safe)}), "-DFXMEM_SHARED", "-DFXMEM_BUILD" } else &.{ "-std=c11", "-Wall", "-Wextra", "-Werror", b.fmt("-DFXMEM_POISON={d}", .{@intFromBool(optimize == .debug or optimize == .safe)}) } });
+    m.addCSourceFile(.{ .file = b.path("native/fluxion_mem.c"), .flags = coreFlags(b, optimize, shared) });
 
     return m;
 }

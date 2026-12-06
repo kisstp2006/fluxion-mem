@@ -16,6 +16,13 @@ static void poison(void *p, size_t n, int byte) {
         memset(p, byte, n);
 }
 static size_t maximum(size_t a, size_t b) { return a > b ? a : b; }
+/* The free list's walks, each made in two calls (with a finger and without):
+   one copy apiece, specialised, rather than a call on the hot path. */
+#if defined(__GNUC__) || defined(__clang__)
+#define FXMEM_INLINE inline __attribute__((always_inline))
+#else
+#define FXMEM_INLINE inline
+#endif
 static int add(size_t a, size_t b, size_t *out) {
     if (b > SIZE_MAX - a)
         return 0;
@@ -258,7 +265,11 @@ int32_t fxmem_free_list_verify(const fxmem_free_list *s) {
     size_t cap = fxmem_free_list_capacity(s);
     return total <= cap && s->used == cap - total;
 }
-void *fxmem_free_list_alloc(fxmem_free_list *s, size_t n, size_t a) {
+/* The finger: a free block of the list to start a walk from instead of the
+   first one, the last block a call touched - NULL, or kept exact by every
+   call that changes the list. It moves no block: what any call returns, and
+   the list it leaves, are the same with or without it. */
+static FXMEM_INLINE void *free_list_alloc(fxmem_free_list *s, size_t n, size_t a, fxmem_node **finger) {
     size_t want;
     if (!fxmem_valid_alignment(a) || !block_for(n, &want))
         return NULL;
@@ -294,21 +305,43 @@ void *fxmem_free_list_alloc(fxmem_free_list *s, size_t n, size_t a) {
             else
                 s->first = tail ? tail : after;
         }
+        if (finger)
+            *finger = front ? node : prev;
         s->used += want;
         s->high_water = maximum(s->high_water, s->used);
         return (void *)payload;
     }
     return NULL;
 }
-static int release_block(fxmem_free_list *s, uintptr_t address, size_t size) {
-    if (!fxmem_is_aligned(address, GRAN) || size < MIN_BLOCK || !fxmem_is_aligned(size, GRAN) ||
-        size > s->used || !fxmem_owns_slice(s->buffer, s->capacity, (void *)address, size))
-        return 0;
+void *fxmem_free_list_alloc(fxmem_free_list *s, size_t n, size_t a) {
+    return free_list_alloc(s, n, a, NULL);
+}
+void *fxmem_free_list_alloc_near(fxmem_free_list *s, size_t n, size_t a, fxmem_node **finger) {
+    return free_list_alloc(s, n, a, finger);
+}
+/* The free blocks either side of address: the walk from the finger when that
+   is before it, else from the first. */
+static FXMEM_INLINE void neighbours(const fxmem_free_list *s, uintptr_t address, fxmem_node **finger,
+                       fxmem_node **prev_out, fxmem_node **next_out) {
     fxmem_node *prev = NULL, *next = s->first;
+    if (finger && *finger && (uintptr_t)*finger < address) {
+        prev = *finger;
+        next = prev->next;
+    }
     while (next && (uintptr_t)next < address) {
         prev = next;
         next = next->next;
     }
+    *prev_out = prev;
+    *next_out = next;
+}
+static FXMEM_INLINE int release_block(fxmem_free_list *s, uintptr_t address, size_t size,
+                         fxmem_node **finger) {
+    if (!fxmem_is_aligned(address, GRAN) || size < MIN_BLOCK || !fxmem_is_aligned(size, GRAN) ||
+        size > s->used || !fxmem_owns_slice(s->buffer, s->capacity, (void *)address, size))
+        return 0;
+    fxmem_node *prev, *next;
+    neighbours(s, address, finger, &prev, &next);
     if ((prev && prev->size > address - (uintptr_t)prev) ||
         (next && size > (uintptr_t)next - address))
         return 0;
@@ -328,14 +361,22 @@ static int release_block(fxmem_free_list *s, uintptr_t address, size_t size) {
     if (prev && (uintptr_t)prev + prev->size == address) {
         prev->size += node->size;
         prev->next = node->next;
+        node = prev;
     }
+    if (finger)
+        *finger = node;
     return 1;
 }
 int32_t fxmem_free_list_free(fxmem_free_list *s, void *p, size_t n) {
     size_t size;
-    return block_for(n, &size) && release_block(s, (uintptr_t)p, size);
+    return block_for(n, &size) && release_block(s, (uintptr_t)p, size, NULL);
 }
-int32_t fxmem_free_list_resize(fxmem_free_list *s, void *p, size_t old_len, size_t new_len) {
+int32_t fxmem_free_list_free_near(fxmem_free_list *s, void *p, size_t n, fxmem_node **finger) {
+    size_t size;
+    return block_for(n, &size) && release_block(s, (uintptr_t)p, size, finger);
+}
+static FXMEM_INLINE int32_t free_list_resize(fxmem_free_list *s, void *p, size_t old_len, size_t new_len,
+                                fxmem_node **finger) {
     size_t old, n;
     if (!block_for(old_len, &old) || !block_for(new_len, &n) ||
         !fxmem_owns_slice(s->buffer, s->capacity, p, old))
@@ -345,15 +386,12 @@ int32_t fxmem_free_list_resize(fxmem_free_list *s, void *p, size_t old_len, size
     uintptr_t address = (uintptr_t)p;
     if (n < old) {
         size_t tail = old - n;
-        return tail >= MIN_BLOCK && release_block(s, address + n, tail);
+        return tail >= MIN_BLOCK && release_block(s, address + n, tail, finger);
     }
     size_t extra = n - old;
     uintptr_t after = address + old;
-    fxmem_node *prev = NULL, *node = s->first;
-    while (node && (uintptr_t)node < after) {
-        prev = node;
-        node = node->next;
-    }
+    fxmem_node *prev, *node;
+    neighbours(s, after, finger, &prev, &node);
     if (!node || (uintptr_t)node != after || node->size < extra)
         return 0;
     size_t left = node->size - extra;
@@ -369,9 +407,18 @@ int32_t fxmem_free_list_resize(fxmem_free_list *s, void *p, size_t old_len, size
         prev->next = replacement;
     else
         s->first = replacement;
+    if (finger)
+        *finger = prev;
     s->used += extra;
     s->high_water = maximum(s->high_water, s->used);
     return 1;
+}
+int32_t fxmem_free_list_resize(fxmem_free_list *s, void *p, size_t old_len, size_t new_len) {
+    return free_list_resize(s, p, old_len, new_len, NULL);
+}
+int32_t fxmem_free_list_resize_near(fxmem_free_list *s, void *p, size_t old_len, size_t new_len,
+                                    fxmem_node **finger) {
+    return free_list_resize(s, p, old_len, new_len, finger);
 }
 static uint32_t pool_link(const fxmem_pool *s, uint32_t i) {
     uint32_t link;
@@ -692,6 +739,7 @@ struct fxmem_resource {
         fxmem_pool pool;
         fxmem_tracking tracking;
     } state;
+    fxmem_node *finger; /* the free list's */
 };
 static void *resource_cb_alloc(void *ctx, size_t tag, size_t n, size_t a, uintptr_t ra) {
     (void)ra;
@@ -831,7 +879,7 @@ void *fxmem_resource_alloc(fxmem_resource *s, size_t tag, size_t n, size_t a) {
     case FXMEM_STACK:
         return fxmem_stack_alloc(&s->state.stack, (uint32_t)tag, n, a);
     case FXMEM_FREE_LIST:
-        return fxmem_free_list_alloc(&s->state.list, n, a);
+        return fxmem_free_list_alloc_near(&s->state.list, n, a, &s->finger);
     case FXMEM_TRACKING:
         return fxmem_tracking_alloc(&s->state.tracking, tag, n, a, 0);
     default:
@@ -848,7 +896,7 @@ int32_t fxmem_resource_resize(fxmem_resource *s, size_t tag, void *p, size_t old
     case FXMEM_STACK:
         return fxmem_stack_resize(&s->state.stack, (uint32_t)tag, p, old, n);
     case FXMEM_FREE_LIST:
-        return fxmem_free_list_resize(&s->state.list, p, old, n);
+        return fxmem_free_list_resize_near(&s->state.list, p, old, n, &s->finger);
     case FXMEM_TRACKING:
         return fxmem_tracking_resize(&s->state.tracking, tag, p, old, a, n, 0);
     default:
@@ -871,7 +919,7 @@ int32_t fxmem_resource_free(fxmem_resource *s, size_t tag, void *p, size_t n, si
     case FXMEM_STACK:
         return fxmem_stack_free(&s->state.stack, (uint32_t)tag, p, n);
     case FXMEM_FREE_LIST:
-        return fxmem_free_list_free(&s->state.list, p, n);
+        return fxmem_free_list_free_near(&s->state.list, p, n, &s->finger);
     case FXMEM_TRACKING:
         return fxmem_tracking_free(&s->state.tracking, tag, p, n, a, 0);
     default:
@@ -951,6 +999,7 @@ int32_t fxmem_resource_reset(fxmem_resource *s, size_t tag) {
         if (tag)
             return 0;
         fxmem_free_list_reset(&s->state.list);
+        s->finger = NULL;
         return 1;
     case FXMEM_POOL:
         if (tag)

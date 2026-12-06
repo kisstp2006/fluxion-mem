@@ -282,3 +282,68 @@ test "one category on its own" {
     a.free(block);
     try testing.expect(!tracker.leaked());
 }
+
+test "the counts follow every call, refused ones included" {
+    // Random traffic under limits, over a child that runs out, against the
+    // rules written out here: a refusal is counted when over budget or when
+    // the child has nothing; a failed resize in the child is not. (No empty
+    // blocks: std.mem.Allocator never passes those on.)
+    var buffer: [16 * 1024]u8 align(16) = undefined;
+    var child: std.heap.FixedBufferAllocator = .init(&buffer);
+    var tracker: Tracker = .init(child.allocator());
+    var allocators: [Tracker.count]Allocator = undefined;
+    inline for (Tracker.tags, 0..) |tag, i| allocators[i] = tracker.allocator(tag);
+    const Live = struct { memory: []u8, category: Category };
+    var live: std.ArrayList(Live) = .empty;
+    defer live.deinit(testing.allocator);
+    var expected: [Tracker.count]mem.Counters = @splat(.{});
+    var prng: std.Random.DefaultPrng = .init(0x7EAC);
+    const rng = prng.random();
+    for (0..5000) |step| {
+        const category = rng.enumValue(Category);
+        const slot = @backingInt(category);
+        const want = &expected[slot];
+        if (step % 500 == 0) {
+            const limit = if (rng.boolean()) 0 else rng.uintLessThan(usize, 6000);
+            tracker.setLimit(category, limit);
+            want.limit = limit;
+        }
+        const choice = rng.uintLessThan(u8, 10);
+        if (choice < 5 or live.items.len == 0) {
+            const len = 1 + rng.uintLessThan(usize, 1500);
+            const fits = want.limit == 0 or (want.live_bytes <= want.limit and len <= want.limit - want.live_bytes);
+            if (allocators[slot].rawAlloc(len, .@"1", 0)) |p| {
+                try testing.expect(fits);
+                want.live_bytes += len;
+                want.total_bytes += len;
+                want.peak_bytes = @max(want.peak_bytes, want.live_bytes);
+                want.live_count += 1;
+                want.total_count += 1;
+                try live.append(testing.allocator, .{ .memory = p[0..len], .category = category });
+            } else want.refused_count += 1;
+        } else if (choice < 8) {
+            const block = live.swapRemove(rng.uintLessThan(usize, live.items.len));
+            allocators[@backingInt(block.category)].free(block.memory);
+            expected[@backingInt(block.category)].live_bytes -= block.memory.len;
+            expected[@backingInt(block.category)].live_count -= 1;
+        } else {
+            const block = &live.items[rng.uintLessThan(usize, live.items.len)];
+            const owner = &expected[@backingInt(block.category)];
+            const len = 1 + rng.uintLessThan(usize, 1500);
+            const old = block.memory.len;
+            const fits = len <= old or owner.limit == 0 or (owner.live_bytes <= owner.limit and len - old <= owner.limit - owner.live_bytes);
+            if (allocators[@backingInt(block.category)].resize(block.memory, len)) {
+                try testing.expect(fits);
+                if (len >= old) {
+                    owner.live_bytes += len - old;
+                    owner.total_bytes += len - old;
+                    owner.peak_bytes = @max(owner.peak_bytes, owner.live_bytes);
+                } else owner.live_bytes -= old - len;
+                block.memory = block.memory.ptr[0..len];
+            } else if (!fits) owner.refused_count += 1;
+        }
+        for (Tracker.tags, 0..) |tag, i| try testing.expectEqual(expected[i], tracker.stats(tag));
+    }
+    for (live.items) |block| allocators[@backingInt(block.category)].free(block.memory);
+    try testing.expect(!tracker.leaked());
+}
