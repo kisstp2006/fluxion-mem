@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSL-1.0
+// SPDX-License-Identifier: MIT OR Apache-2.0
 const std = @import("std");
 const mem = @import("fluxion_mem");
 test "typed pool layout preserves small and over-aligned values" {

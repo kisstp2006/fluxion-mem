@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSL-1.0
+// SPDX-License-Identifier: MIT OR Apache-2.0
 //! What `zig build test` builds for wasm32-freestanding and never runs: the
 //! library as a browser build has it, with no C library under it, so that a
 //! call into the C that has nothing to link against there fails the suite.

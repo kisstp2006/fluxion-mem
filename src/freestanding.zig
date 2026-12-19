@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSL-1.0
+// SPDX-License-Identifier: MIT OR Apache-2.0
 //! The heap the C asks for where there is no C library - wasm32-freestanding,
 //! a browser build - from the page's memory through `std.heap.wasm_allocator`.
 //! Weak, so that a C library linked beside it wins.

@@ -339,13 +339,8 @@ Zig 0.17.0. No dependencies, and nothing to link against.
 
 ## License
 
-Boost Software License 1.0. See [LICENSE](LICENSE).
+MIT OR Apache-2.0, at your option. See [LICENSE-MIT](LICENSE-MIT) and
+[LICENSE-APACHE](LICENSE-APACHE).
 
-Permissive, and short enough to read in a minute: use it, change it, ship it,
-in anything. The one obligation is that the copyright notice and the licence
-text travel with the *source* - a binary built from it carries nothing, which
-is the difference from MIT and BSD and the reason this is the usual choice for
-a library that ends up compiled into someone else's program.
-
-The rest of the Fluxion libraries are CC0. This one is not, so a project that
-vendors it has one file to keep.
+Permissive: use it, change it, ship it, in anything, under whichever of the
+two suits you. Every Fluxion library is under the same two.

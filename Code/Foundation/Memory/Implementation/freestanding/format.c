@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSL-1.0
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // Formatted text where there is no C library - wasm32-freestanding, a
 // browser build - for the sizes and the tracking report: flags `-`, a width
 // and a precision (either may be `*`), the lengths `z`, `l` and `ll`, and

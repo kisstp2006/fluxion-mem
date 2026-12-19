@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSL-1.0
+// SPDX-License-Identifier: MIT OR Apache-2.0
 import {loadMem} from '../../../web/fluxion_mem.mjs';
 export async function testMemWasm(bytes){
  const lib=await loadMem(bytes),c=lib.exports;let checks=0;

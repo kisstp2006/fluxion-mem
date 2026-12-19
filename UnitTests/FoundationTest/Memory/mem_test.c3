@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSL-1.0
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // The C3 module against what native_c.c and the Zig tests pin. Run
 // with `zig build test-c3 -Dc3c=<path to c3c>`.
 module fluxion::foundation::mem::tests;

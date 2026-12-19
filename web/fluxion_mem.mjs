@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSL-1.0
+// SPDX-License-Identifier: MIT OR Apache-2.0
 export async function loadMem(source, imports = {}) {
     const bytes = source instanceof Uint8Array || source instanceof ArrayBuffer
         ? source : await (await fetch(source)).arrayBuffer();

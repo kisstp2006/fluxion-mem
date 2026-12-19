@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSL-1.0
+// SPDX-License-Identifier: MIT OR Apache-2.0
 const builtin = @import("builtin");
 pub const layout = @import("layout.zig");
 pub const Arena = @import("Arena.zig");

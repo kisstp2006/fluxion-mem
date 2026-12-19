@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSL-1.0
+// SPDX-License-Identifier: MIT OR Apache-2.0
 const std = @import("std");
 pub const Platform = struct {
     libc: ?std.Build.LazyPath = null,
